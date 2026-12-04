@@ -1,0 +1,12 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <inset android:insetBottom="4dp" android:insetLeft="4dp"
+            android:insetRight="4dp" android:insetTop="4dp">
+            <shape>
+                <solid android:color="@color/cast_panel" />
+                <stroke android:width="2dp" android:color="@color/cast_primary" />
+                <corners android:radius="18dp" />
+            </shape>
+        </inset>
+    </item>
+</selector>

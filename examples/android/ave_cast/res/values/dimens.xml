@@ -1,0 +1,8 @@
+<resources>
+    <dimen name="screen_inset_horizontal">20dp</dimen>
+    <dimen name="screen_inset_vertical">14dp</dimen>
+    <dimen name="control_height">48dp</dimen>
+    <dimen name="navigation_rail_width">76dp</dimen>
+    <dimen name="settings_row_height">64dp</dimen>
+    <bool name="navigation_rail_scroll">false</bool>
+</resources>

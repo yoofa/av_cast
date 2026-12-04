@@ -1,0 +1,78 @@
+<resources>
+    <style name="AveCastTheme" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/cast_primary</item>
+        <item name="colorOnPrimary">#211337</item>
+        <item name="colorPrimaryContainer">#393057</item>
+        <item name="colorOnPrimaryContainer">#F0E5FF</item>
+        <item name="colorSecondary">#C8B9E4</item>
+        <item name="colorSecondaryContainer">#302841</item>
+        <item name="colorOnSecondaryContainer">#EFDEFF</item>
+        <item name="colorSurface">@color/cast_surface</item>
+        <item name="colorSurfaceContainerLow">#201C27</item>
+        <item name="colorSurfaceContainer">@color/cast_panel</item>
+        <item name="colorSurfaceContainerHigh">#2C2635</item>
+        <item name="colorOnSurface">@color/cast_text</item>
+        <item name="colorOnSurfaceVariant">@color/cast_muted</item>
+        <item name="colorOutline">#968BA2</item>
+        <item name="colorOutlineVariant">#4D4359</item>
+        <item name="android:colorBackground">@color/cast_surface</item>
+        <item name="android:windowBackground">@color/cast_surface</item>
+        <item name="android:statusBarColor">@color/cast_surface</item>
+        <item name="android:navigationBarColor">@color/cast_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="materialAlertDialogTheme">@style/AveCastDialogOverlay</item>
+    </style>
+
+    <style name="AveCastDialogOverlay" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="android:listSelector">@drawable/control_focus</item>
+    </style>
+
+    <style name="AveCastPlayerTheme" parent="AveCastTheme">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+    </style>
+
+    <style name="AveCastFilledControl" parent="Widget.Material3.Button">
+        <item name="android:minHeight">@dimen/control_height</item>
+        <item name="android:foreground">@drawable/control_outline</item>
+        <item name="iconGravity">textStart</item>
+    </style>
+
+    <style name="AveCastTonalControl" parent="Widget.Material3.Button.TonalButton">
+        <item name="android:minHeight">@dimen/control_height</item>
+        <item name="android:foreground">@drawable/control_outline</item>
+        <item name="iconGravity">textStart</item>
+    </style>
+
+    <style name="AveCastIconControl" parent="Widget.Material3.Button.IconButton">
+        <item name="android:minHeight">@dimen/control_height</item>
+        <item name="android:minWidth">@dimen/control_height</item>
+        <item name="android:foreground">@drawable/control_outline</item>
+        <item name="iconTint">@color/control_text</item>
+    </style>
+
+    <style name="AveCastSettingsHeading">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:accessibilityHeading">true</item>
+        <item name="android:layout_marginTop">22dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:textAppearance">?attr/textAppearanceTitleSmall</item>
+        <item name="android:textColor">?attr/colorPrimary</item>
+    </style>
+
+    <style name="AveCastSetting">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">@dimen/settings_row_height</item>
+        <item name="android:foreground">@drawable/row_focus</item>
+        <item name="android:focusable">true</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:textAppearance">?attr/textAppearanceBodyLarge</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+</resources>

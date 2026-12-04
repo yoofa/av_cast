@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/castRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black">
+
+    <SurfaceView
+        android:id="@+id/castSurfaceView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="center" />
+
+    <TextView
+        android:id="@+id/castStatusPill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/card_surface"
+        android:gravity="center"
+        android:paddingStart="24dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="12dp"
+        android:text="@string/cast_waiting_video"
+        android:textAppearance="?attr/textAppearanceBodyLarge"
+        android:textColor="?attr/colorOnSurface"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/castTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="@drawable/player_top_scrim"
+        android:gravity="center_vertical"
+        android:paddingStart="@dimen/screen_inset_horizontal"
+        android:paddingTop="@dimen/screen_inset_vertical"
+        android:paddingEnd="@dimen/screen_inset_horizontal"
+        android:paddingBottom="18dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCastBack"
+            style="@style/AveCastIconControl"
+            android:layout_width="@dimen/control_height"
+            android:layout_height="@dimen/control_height"
+            android:contentDescription="@string/back"
+            app:icon="@drawable/ic_back" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvCastTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/cast_title"
+                android:textAppearance="?attr/textAppearanceTitleLarge"
+                android:textColor="@color/cast_text"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvCastParams"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textAppearance="?attr/textAppearanceBodySmall"
+                android:textColor="@color/cast_muted" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCastInfo"
+            style="@style/AveCastIconControl"
+            android:layout_width="@dimen/control_height"
+            android:layout_height="@dimen/control_height"
+            android:contentDescription="@string/cast_info"
+            app:icon="@drawable/ic_info" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/castBottomBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/player_bottom_scrim"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/screen_inset_horizontal"
+        android:paddingTop="18dp"
+        android:paddingEnd="@dimen/screen_inset_horizontal"
+        android:paddingBottom="@dimen/screen_inset_vertical">
+
+        <TextView
+            android:id="@+id/tvCastStats"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="@color/cast_muted" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCastIdr"
+            style="@style/AveCastTonalControl"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:text="@string/cast_request_idr"
+            app:icon="@drawable/ic_refresh" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCastDisconnect"
+            style="@style/AveCastFilledControl"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/cast_disconnect"
+            app:icon="@drawable/ic_stop" />
+    </LinearLayout>
+</FrameLayout>

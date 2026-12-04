@@ -143,6 +143,8 @@ class MiracastSink : private base::WifiP2pObserver,
   void OnPipelineError(status_t error) override;
 
   status_t PublishWfdAvailabilityOnThread(bool session_available);
+  void PauseP2pListenOnThread();
+  void ResumeP2pListenOnThread();
   status_t StartSessionAndPipelineOnThread(const std::string& peer_ip,
                                            uint16_t rtsp_port);
   void TeardownSessionAndPipelineOnThread();
@@ -173,6 +175,8 @@ class MiracastSink : private base::WifiP2pObserver,
   bool initialized_ = false;
   bool started_ = false;
   bool p2p_connected_ = false;
+  bool p2p_listening_ = false;
+  bool p2p_discovering_ = false;
   std::vector<MiracastPeer> peers_;
 
   // Protected for safe media-thread callback dispatch.

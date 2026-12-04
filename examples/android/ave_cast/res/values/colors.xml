@@ -1,0 +1,10 @@
+<resources>
+    <color name="cast_surface">#15121B</color>
+    <color name="cast_panel">#252030</color>
+    <color name="cast_primary">#D7BDFF</color>
+    <color name="cast_text">#F5EFFA</color>
+    <color name="cast_muted">#C8BDCF</color>
+    <color name="cast_ready">#8CE5B0</color>
+    <color name="cast_busy">#FFD28A</color>
+    <color name="cast_error">#FFB4AB</color>
+</resources>

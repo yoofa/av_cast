@@ -118,6 +118,8 @@ void MiracastSink::Shutdown() {
     observer_ = nullptr;
     started_ = false;
     p2p_connected_ = false;
+    p2p_listening_ = false;
+    p2p_discovering_ = false;
 
     TeardownSessionAndPipelineOnThread();
 
@@ -167,7 +169,9 @@ status_t MiracastSink::Start() {
     PublishWfdAvailabilityOnThread(/*session_available=*/true);
 
     status_t listen_err = p2p_manager_->StartListen();
-    if (listen_err != OK && listen_err != NOT_SUPPORTED) {
+    if (listen_err == OK) {
+      p2p_listening_ = true;
+    } else if (listen_err != NOT_SUPPORTED) {
       AVE_LOG(LS_WARNING) << "MiracastSink: StartListen failed: "
                           << StatusToString(listen_err);
     }
@@ -175,7 +179,9 @@ status_t MiracastSink::Start() {
     status_t disc_err = OK;
     if (config_.enable_active_discovery) {
       disc_err = p2p_manager_->StartDiscovery();
-      if (disc_err != OK) {
+      if (disc_err == OK) {
+        p2p_discovering_ = true;
+      } else {
         AVE_LOG(LS_WARNING) << "MiracastSink: StartDiscovery failed: "
                             << StatusToString(disc_err);
       }
@@ -205,6 +211,8 @@ status_t MiracastSink::Stop() {
     if (p2p_manager_) {
       p2p_manager_->StopDiscovery();
       p2p_manager_->StopListen();
+      p2p_discovering_ = false;
+      p2p_listening_ = false;
       if (p2p_connected_) {
         p2p_manager_->Disconnect();
         p2p_connected_ = false;
@@ -277,6 +285,9 @@ status_t MiracastSink::Disconnect() {
       p2p_connected_ = false;
     }
     PublishWfdAvailabilityOnThread(/*session_available=*/started_);
+    if (started_) {
+      ResumeP2pListenOnThread();
+    }
     TransitionStateOnThread(started_ ? MiracastSinkState::kDiscovering
                                      : MiracastSinkState::kIdle);
   });
@@ -487,12 +498,14 @@ void MiracastSink::OnGroupStarted(const base::WifiP2pGroup& group) {
                    << group.interface_name << " role="
                    << base::net::wifi_p2p::WifiP2pGroupRoleToString(group.role);
   p2p_connected_ = true;
+  PauseP2pListenOnThread();
   TransitionStateOnThread(MiracastSinkState::kP2pConnecting);
 }
 
 void MiracastSink::OnConnectionReady(
     const base::WifiP2pConnection& connection) {
   p2p_connected_ = true;
+  PauseP2pListenOnThread();
   const uint16_t rtsp_port =
       ResolvePeerRtspPortOnThread(connection.peer_device_address);
   AVE_LOG(LS_INFO) << "MiracastSink: P2P IP ready local=" << connection.local_ip
@@ -515,10 +528,7 @@ void MiracastSink::OnDisconnected() {
 
   if (started_ && p2p_manager_) {
     PublishWfdAvailabilityOnThread(/*session_available=*/true);
-    p2p_manager_->StartListen();
-    if (config_.enable_active_discovery) {
-      p2p_manager_->StartDiscovery();
-    }
+    ResumeP2pListenOnThread();
     TransitionStateOnThread(MiracastSinkState::kDiscovering);
   } else {
     TransitionStateOnThread(MiracastSinkState::kIdle);
@@ -533,10 +543,7 @@ void MiracastSink::OnError(status_t error) {
   // P2P listen so Sources can immediately retry without restarting the Sink.
   if (started_ && !p2p_connected_ && p2p_manager_) {
     PublishWfdAvailabilityOnThread(/*session_available=*/true);
-    p2p_manager_->StartListen();
-    if (config_.enable_active_discovery) {
-      p2p_manager_->StartDiscovery();
-    }
+    ResumeP2pListenOnThread();
     TransitionStateOnThread(MiracastSinkState::kDiscovering);
   }
 }
@@ -594,6 +601,10 @@ void MiracastSink::OnSessionError(status_t error, const std::string& detail) {
   NotifyErrorOnThread(error, detail);
   if (p2p_manager_ && p2p_connected_) {
     p2p_manager_->Disconnect();
+  } else if (started_ && p2p_manager_) {
+    PublishWfdAvailabilityOnThread(/*session_available=*/true);
+    ResumeP2pListenOnThread();
+    TransitionStateOnThread(MiracastSinkState::kDiscovering);
   }
 }
 
@@ -603,6 +614,10 @@ void MiracastSink::OnSessionClosed() {
   if (p2p_manager_ && p2p_connected_) {
     p2p_manager_->Disconnect();
   } else {
+    if (started_) {
+      PublishWfdAvailabilityOnThread(/*session_available=*/true);
+      ResumeP2pListenOnThread();
+    }
     TransitionStateOnThread(started_ ? MiracastSinkState::kDiscovering
                                      : MiracastSinkState::kIdle);
   }
@@ -684,6 +699,36 @@ status_t MiracastSink::PublishWfdAvailabilityOnThread(bool session_available) {
   WfdDeviceInfo info = config_.wfd_device_info;
   info.session_available = session_available;
   return p2p_manager_->SetWfdSubelements(info.SerializeSubelements());
+}
+
+void MiracastSink::PauseP2pListenOnThread() {
+  if (!p2p_manager_) {
+    return;
+  }
+  // Stop P2P listen/discovery while an active P2P group is streaming so
+  // single-radio Wi-Fi hardware does not periodically hop off the 5GHz
+  // streaming channel onto 2.4GHz for extended-listen remain-on-channel.
+  if (p2p_discovering_) {
+    p2p_manager_->StopDiscovery();
+    p2p_discovering_ = false;
+  }
+  if (p2p_listening_) {
+    p2p_manager_->StopListen();
+    p2p_listening_ = false;
+  }
+}
+
+void MiracastSink::ResumeP2pListenOnThread() {
+  if (!p2p_manager_) {
+    return;
+  }
+  if (!p2p_listening_ && p2p_manager_->StartListen() == OK) {
+    p2p_listening_ = true;
+  }
+  if (config_.enable_active_discovery && !p2p_discovering_ &&
+      p2p_manager_->StartDiscovery() == OK) {
+    p2p_discovering_ = true;
+  }
 }
 
 status_t MiracastSink::StartSessionAndPipelineOnThread(
