@@ -7,12 +7,14 @@
 
 #include "av_cast/android/jni/miracast_sink_jni.h"
 
+#include <android/native_window_jni.h>
 #include <jni.h>
 
 #include <cstdint>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "av_cast/miracast/miracast_config.h"
@@ -21,7 +23,11 @@
 #include "base/android/jni/jni_string.h"
 #include "base/android/jni/jvm.h"
 #include "base/errors.h"
+#include "base/logging.h"
 #include "jni_headers/av_cast/android/generated_miracast_jni/MiracastSink_jni.h"
+#include "media/audio/audio_device.h"
+#include "media/codec/android/android_native_window_render.h"
+#include "media/codec/default_codec_factory.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace ave {
@@ -54,7 +60,16 @@ class MiracastSinkJniHolder final : public MiracastObserver {
     cfg.rtp_port = (rtp_port >= 0 && rtp_port <= 65535)
                        ? static_cast<uint16_t>(rtp_port)
                        : kDefaultMiracastRtpPort;
-    sink_ = std::make_unique<MiracastSink>(cfg);
+    cfg.codec_factory = std::make_shared<media::DefaultCodecFactory>();
+    cfg.freerun = true;
+    auto audio_device = media::AudioDevice::CreateAudioDevice();
+    if (audio_device && audio_device->Init() == OK) {
+      cfg.audio_device = std::move(audio_device);
+    } else {
+      AVE_LOG(LS_WARNING)
+          << "MiracastSinkJniHolder: AudioDevice init failed; audio disabled";
+    }
+    sink_ = std::make_unique<MiracastSink>(std::move(cfg));
     sink_->SetObserver(this);
   }
 
@@ -212,6 +227,39 @@ static jint JNI_MiracastSink_Disconnect(JNIEnv* /*env*/, jlong handle) {
                 : static_cast<jint>(NO_INIT);
 }
 
+static void JNI_MiracastSink_SetSurface(
+    JNIEnv* env,
+    jlong handle,
+    const jni_zero::JavaRef<jobject>& surface) {
+  auto* holder = FromHandle(handle);
+  if (!holder) {
+    return;
+  }
+  if (surface.is_null()) {
+    holder->sink()->SetVideoRender(nullptr);
+    return;
+  }
+  ANativeWindow* window = ANativeWindow_fromSurface(env, surface.obj());
+  if (!window) {
+    AVE_LOG(LS_WARNING)
+        << "JNI_MiracastSink_SetSurface: ANativeWindow_fromSurface failed";
+    holder->sink()->SetVideoRender(nullptr);
+    return;
+  }
+  auto render = std::make_shared<media::AndroidNativeWindowRender>(window);
+  ANativeWindow_release(window);
+  holder->sink()->SetVideoRender(std::move(render));
+}
+
+static void JNI_MiracastSink_SetFreerun(JNIEnv* /*env*/,
+                                        jlong handle,
+                                        jboolean freerun) {
+  auto* holder = FromHandle(handle);
+  if (holder) {
+    holder->sink()->SetFreerun(freerun != JNI_FALSE);
+  }
+}
+
 static std::string JNI_MiracastSink_GetStatsSummary(JNIEnv* /*env*/,
                                                     jlong handle) {
   auto* holder = FromHandle(handle);
@@ -223,8 +271,9 @@ static std::string JNI_MiracastSink_GetStatsSummary(JNIEnv* /*env*/,
   oss << "State=" << MiracastSinkStateToString(holder->sink()->GetState())
       << " port=" << st.local_rtp_port << " rtp=" << st.rtp_packets_received
       << " lost=" << st.rtp_packets_lost << " ts=" << st.ts_packets_parsed
-      << " vFrames=" << st.video_frames_demuxed
-      << " aFrames=" << st.audio_frames_demuxed;
+      << " v=" << st.video_frames_demuxed << "/" << st.video_frames_decoded
+      << "/" << st.video_frames_rendered << " a=" << st.audio_frames_demuxed
+      << "/" << st.audio_frames_decoded << "/" << st.audio_frames_played;
   return oss.str();
 }
 

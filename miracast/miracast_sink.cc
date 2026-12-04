@@ -22,7 +22,8 @@ MiracastSink::MiracastSink(MiracastConfig config)
 MiracastSink::MiracastSink(MiracastConfig config,
                            std::unique_ptr<base::WifiP2pManager> p2p_manager)
     : config_(std::move(config)),
-      injected_p2p_manager_(std::move(p2p_manager)) {}
+      injected_p2p_manager_(std::move(p2p_manager)),
+      freerun_snapshot_(config_.freerun) {}
 
 MiracastSink::~MiracastSink() {
   Shutdown();
@@ -356,6 +357,53 @@ void MiracastSink::SetMediaSink(MiracastPipeline::Listener* sink) {
   }
 }
 
+void MiracastSink::SetCodecFactory(
+    std::shared_ptr<media::CodecFactory> codec_factory) {
+  RunOnControlThreadSync([this, factory = std::move(codec_factory)]() mutable {
+    config_.codec_factory = std::move(factory);
+  });
+}
+
+void MiracastSink::SetVideoRender(
+    std::shared_ptr<media::VideoRender> video_render) {
+  RunOnControlThreadSync([this, render = std::move(video_render)]() mutable {
+    config_.video_render = render;
+    if (pipeline_) {
+      pipeline_->SetVideoRender(std::move(render));
+      if (session_ && config_.video_render) {
+        // Request an IDR so the newly bound surface starts rendering
+        // immediately without waiting for the next periodic keyframe.
+        session_->RequestIdr();
+      }
+    }
+  });
+}
+
+void MiracastSink::SetAudioDevice(
+    std::shared_ptr<media::AudioDevice> audio_device) {
+  RunOnControlThreadSync([this, device = std::move(audio_device)]() mutable {
+    config_.audio_device = std::move(device);
+  });
+}
+
+void MiracastSink::SetFreerun(bool freerun) {
+  RunOnControlThreadSync([this, freerun]() {
+    config_.freerun = freerun;
+    {
+      std::scoped_lock lock(snapshot_mutex_);
+      freerun_snapshot_ = freerun;
+    }
+    if (pipeline_) {
+      pipeline_->SetFreerun(freerun);
+    }
+  });
+}
+
+bool MiracastSink::freerun() const {
+  std::scoped_lock lock(snapshot_mutex_);
+  return freerun_snapshot_;
+}
+
 MiracastSinkState MiracastSink::GetState() const {
   std::scoped_lock lock(snapshot_mutex_);
   return state_snapshot_;
@@ -648,6 +696,16 @@ status_t MiracastSink::StartSessionAndPipelineOnThread(
   MiracastPipelineConfig pipe_cfg = config_.pipeline_config;
   pipe_cfg.rtp_port = config_.rtp_port;
   pipe_cfg.media_thread = media_thread_.get();
+  if (config_.codec_factory) {
+    pipe_cfg.codec_factory = config_.codec_factory;
+  }
+  if (config_.video_render) {
+    pipe_cfg.video_render = config_.video_render;
+  }
+  if (config_.audio_device) {
+    pipe_cfg.audio_device = config_.audio_device;
+  }
+  pipe_cfg.freerun = config_.freerun;
 
   pipeline_ = std::make_unique<MiracastPipeline>(pipe_cfg);
   pipeline_->SetListener(this);

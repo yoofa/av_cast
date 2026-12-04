@@ -20,13 +20,32 @@ group("default") {
 }
 
 if (is_linux && !is_android) {
+  ave_library("miracast_gtk_window") {
+    sources = [
+      "examples/linux/gtk_video_window.cc",
+      "examples/linux/gtk_video_window.h",
+    ]
+    cflags = [ "-Wno-deprecated-declarations" ]
+    deps = [
+      "//av_cast/examples/linux/gtk",
+      "//base:logging",
+      "//media/foundation:media_frame",
+      "//media/video:video_render",
+      "//third_party/libyuv",
+    ]
+  }
+
   ave_executable("miracast_sink_cli") {
     visibility = [ "*" ]
     sources = [ "examples/linux/miracast_sink_cli.cc" ]
     deps = [
+      ":miracast_gtk_window",
       "//av_cast/miracast",
       "//base:logging",
       "//base:utils",
+      "//media/audio:audio_device",
+      "//media/codec:default_codec_factory",
+      "//media/video:video_render",
     ]
   }
 }

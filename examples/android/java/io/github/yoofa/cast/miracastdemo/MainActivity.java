@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -64,6 +66,36 @@ public class MainActivity extends Activity implements MiracastSink.Listener {
     Button btnDirect = findViewById(R.id.btn_direct);
 
     sink = new MiracastSink(this);
+
+    SurfaceView videoSurfaceView = findViewById(R.id.sv_video);
+    videoSurfaceView
+        .getHolder()
+        .addCallback(
+            new SurfaceHolder.Callback() {
+              @Override
+              public void surfaceCreated(@NonNull SurfaceHolder holder) {
+                if (sink != null) {
+                  sink.setSurface(holder.getSurface());
+                  appendLog("surfaceCreated -> bound");
+                }
+              }
+
+              @Override
+              public void surfaceChanged(
+                  @NonNull SurfaceHolder holder, int format, int width, int height) {
+                if (sink != null) {
+                  sink.setSurface(holder.getSurface());
+                }
+              }
+
+              @Override
+              public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
+                if (sink != null) {
+                  sink.setSurface(null);
+                  appendLog("surfaceDestroyed -> unbound");
+                }
+              }
+            });
 
     btnStart.setOnClickListener(v -> appendLog("start() -> " + sink.start()));
     btnStop.setOnClickListener(v -> appendLog("stop() -> " + sink.stop()));

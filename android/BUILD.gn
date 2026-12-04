@@ -26,6 +26,7 @@ if (is_android) {
       ":generated_miracast_jni_java",
       "//base/android:ave_base_java",
       "//base/net/wifi_p2p:wifi_p2p_java",
+      "//media/android:ave_media_java",
       "//third_party/androidx:androidx_annotation_annotation_java",
       "//third_party/jni_zero:jni_zero_java",
     ]
@@ -44,7 +45,12 @@ if (is_android) {
       "//base:utils",
       "//base/android:ave_jni",
       "//base/net/wifi_p2p",
+      "//media/audio:audio_device",
+      "//media/codec:default_codec_factory",
+      "//media/codec/android:android_ndk_media_codec",
+      "//media/video:video_render",
       "//third_party/jni_zero",
     ]
+    libs = [ "android" ]
   }
 }

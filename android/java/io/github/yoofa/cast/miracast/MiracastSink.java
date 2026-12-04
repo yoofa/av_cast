@@ -1,5 +1,6 @@
 package io.github.yoofa.cast.miracast;
 
+import android.view.Surface;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
@@ -28,6 +29,8 @@ public class MiracastSink {
 
   private final Listener listener;
   private long nativeHandle;
+  @Nullable private Surface pendingSurface;
+  private boolean pendingFreerun = true;
 
   public MiracastSink(@NonNull Listener listener) {
     this.listener = listener;
@@ -41,7 +44,25 @@ public class MiracastSink {
     if (nativeHandle == 0) {
       return -1;
     }
+    MiracastSinkJni.get().setFreerun(nativeHandle, pendingFreerun);
+    if (pendingSurface != null) {
+      MiracastSinkJni.get().setSurface(nativeHandle, pendingSurface);
+    }
     return MiracastSinkJni.get().initialize(nativeHandle);
+  }
+
+  public void setSurface(@Nullable Surface surface) {
+    pendingSurface = surface;
+    if (nativeHandle != 0) {
+      MiracastSinkJni.get().setSurface(nativeHandle, surface);
+    }
+  }
+
+  public void setFreerun(boolean freerun) {
+    pendingFreerun = freerun;
+    if (nativeHandle != 0) {
+      MiracastSinkJni.get().setFreerun(nativeHandle, freerun);
+    }
   }
 
   public int start() {
@@ -135,6 +156,10 @@ public class MiracastSink {
     int requestIdr(long handle);
 
     int disconnect(long handle);
+
+    void setSurface(long handle, @Nullable Surface surface);
+
+    void setFreerun(long handle, boolean freerun);
 
     @JniType("std::string")
     String getStatsSummary(long handle);

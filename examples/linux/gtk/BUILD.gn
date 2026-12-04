@@ -1,0 +1,25 @@
+# Copyright (C) 2026 youfa.song <vsyfar@gmail.com>
+# Distributed under terms of the GPLv2 license.
+
+import("//build/config/linux/gtk/gtk.gni")
+import("//build/config/linux/pkg_config.gni")
+
+assert(is_linux && !is_android, "GTK config is Linux desktop only")
+
+pkg_config("gtk_config") {
+  packages = [
+    "gmodule-2.0",
+    "gthread-2.0",
+  ]
+  if (gtk_version == 3) {
+    packages += [ "gtk+-3.0" ]
+  } else {
+    assert(gtk_version == 4)
+    packages += [ "gtk4" ]
+  }
+}
+
+group("gtk") {
+  visibility = [ "//av_cast/*" ]
+  public_configs = [ ":gtk_config" ]
+}

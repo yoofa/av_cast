@@ -9,6 +9,7 @@
 #define AV_CAST_MIRACAST_MIRACAST_CONFIG_H_
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include "av_cast/miracast/miracast_pipeline.h"
@@ -100,6 +101,16 @@ struct MiracastConfig {
 
   // Pipeline tuning (UDP receive buffer size, etc.).
   MiracastPipelineConfig pipeline_config;
+
+  // Optional injected media decoding & playback components (all from media/).
+  // Passed into MiracastPipeline when a Miracast session starts.
+  std::shared_ptr<media::CodecFactory> codec_factory;
+  std::shared_ptr<media::VideoRender> video_render;
+  std::shared_ptr<media::AudioDevice> audio_device;
+
+  // Controls A/V sync mode (true = freerun immediate render/playback until
+  // shared media::AvSyncController is integrated).
+  bool freerun = true;
 };
 
 }  // namespace miracast

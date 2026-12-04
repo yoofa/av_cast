@@ -98,6 +98,15 @@ class MiracastSink : private base::WifiP2pObserver,
   // detached on nullptr).
   void SetMediaSink(MiracastPipeline::Listener* sink);
 
+  // Injects or updates media decoding & playback components (from media/).
+  // SetCodecFactory / SetAudioDevice take effect on the next started pipeline;
+  // SetVideoRender and SetFreerun also update any currently running pipeline.
+  void SetCodecFactory(std::shared_ptr<media::CodecFactory> codec_factory);
+  void SetVideoRender(std::shared_ptr<media::VideoRender> video_render);
+  void SetAudioDevice(std::shared_ptr<media::AudioDevice> audio_device);
+  void SetFreerun(bool freerun);
+  bool freerun() const;
+
   MiracastSinkState GetState() const;
   std::vector<MiracastPeer> GetPeers() const;
   std::optional<WfdSessionParameters> GetNegotiatedParameters() const;
@@ -156,6 +165,7 @@ class MiracastSink : private base::WifiP2pObserver,
   MiracastSinkState state_snapshot_ = MiracastSinkState::kUninitialized;
   std::vector<MiracastPeer> peers_snapshot_;
   std::optional<WfdSessionParameters> negotiated_params_snapshot_;
+  bool freerun_snapshot_ = true;
 
   // Control-thread-only state.
   MiracastObserver* observer_ = nullptr;

@@ -24,16 +24,21 @@ ave_library("miracast") {
 
   deps = [
     "//base:logging",
+    "//base:task_util",
     "//base:utils",
     "//base/net",
     "//base/net:async_socket",
     "//base/net/wifi_p2p",
     "//media/audio:audio_channel_layout",
+    "//media/audio:audio_device_base",
+    "//media/codec:codec_buffer",
+    "//media/codec:codec_interface",
     "//media/foundation:aac_util",
     "//media/foundation:media_defs",
     "//media/foundation:media_frame",
     "//media/foundation:media_meta",
     "//media/modules/mpeg2ts",
+    "//media/video:video_render",
   ]
 }
 
@@ -54,6 +59,11 @@ if (is_linux && !is_android) {
       "//base/net",
       "//base/net:async_socket",
       "//base/net/wifi_p2p",
+      "//media/audio:audio_device_base",
+      "//media/codec:codec_buffer",
+      "//media/codec:codec_interface",
+      "//media/foundation:media_defs",
+      "//media/video:video_render",
       "//test:test_support",
     ]
   }

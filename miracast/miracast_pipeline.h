@@ -31,6 +31,9 @@ class SocketThread;
 }  // namespace base
 
 namespace media {
+class AudioDevice;
+class CodecFactory;
+class VideoRender;
 namespace mpeg2ts {
 class TSParser;
 }  // namespace mpeg2ts
@@ -45,7 +48,11 @@ struct MiracastMediaStats {
   uint64_t rtp_packets_lost = 0;
   uint64_t ts_packets_parsed = 0;
   uint64_t video_frames_demuxed = 0;
+  uint64_t video_frames_decoded = 0;
+  uint64_t video_frames_rendered = 0;
   uint64_t audio_frames_demuxed = 0;
+  uint64_t audio_frames_decoded = 0;
+  uint64_t audio_frames_played = 0;
   uint64_t bytes_received = 0;
   int video_width = 0;
   int video_height = 0;
@@ -61,6 +68,17 @@ struct MiracastPipelineConfig {
   int udp_recv_buffer_bytes = 2 * 1024 * 1024;
   // Optional external SocketThread for UDP reception + MPEG-2 TS demux.
   base::net::SocketThread* media_thread = nullptr;
+
+  // Optional injected media decoding & playback components (all from media/).
+  // When codec_factory is null, the pipeline operates in demux-only mode.
+  std::shared_ptr<media::CodecFactory> codec_factory;
+  std::shared_ptr<media::VideoRender> video_render;
+  std::shared_ptr<media::AudioDevice> audio_device;
+
+  // When true, decoded video frames render immediately and decoded audio plays
+  // directly without A/V sync pacing. Future shared media::AvSyncController
+  // integration will hook in when freerun is false.
+  bool freerun = true;
 };
 
 // Media data plane for Miracast Sink:
@@ -93,7 +111,7 @@ class MiracastPipeline : public sigslot::has_slots<> {
     virtual void OnPipelineError(status_t /*error*/) {}
   };
 
-  explicit MiracastPipeline(const MiracastPipelineConfig& config = {});
+  explicit MiracastPipeline(MiracastPipelineConfig config = {});
   ~MiracastPipeline() override;
 
   MiracastPipeline(const MiracastPipeline&) = delete;
@@ -101,6 +119,13 @@ class MiracastPipeline : public sigslot::has_slots<> {
 
   // Registers or clears the listener synchronously on media_thread_.
   void SetListener(Listener* listener);
+
+  // Updates the video render sink (e.g. Android Surface lifecycle changes).
+  void SetVideoRender(std::shared_ptr<media::VideoRender> video_render);
+
+  // Toggles freerun playback mode (true = render immediately without A/V sync).
+  void SetFreerun(bool freerun);
+  bool freerun() const;
 
   // Binds the UDP RTP socket and prepares the MPEG-2 TS demuxer.
   // Returns OK once the socket is bound; local_rtp_port() then holds the
@@ -120,6 +145,9 @@ class MiracastPipeline : public sigslot::has_slots<> {
   status_t FeedRtpPacket(const uint8_t* data, size_t size);
 
  private:
+  class VideoDecoderPlayer;
+  class AudioDecoderPlayer;
+
   void OnUdpRead(base::net::AsyncPacketSocket* socket,
                  const uint8_t* data,
                  size_t size,
@@ -127,6 +155,8 @@ class MiracastPipeline : public sigslot::has_slots<> {
                  int64_t timestamp_us);
   void OnUdpClose(base::net::AsyncPacketSocket* socket, int32_t error);
 
+  void EnsurePlayersCreatedOnThread();
+  void StopPlayersOnThread();
   status_t ProcessDatagramOnThread(const uint8_t* data, size_t size);
   void FeedTsPayloadOnThread(const uint8_t* payload, size_t size);
   void DrainDemuxedFramesOnThread();
@@ -144,6 +174,8 @@ class MiracastPipeline : public sigslot::has_slots<> {
   Listener* listener_ = nullptr;
   std::unique_ptr<base::net::AsyncUDPSocket> udp_socket_;
   std::unique_ptr<media::mpeg2ts::TSParser> ts_parser_;
+  std::unique_ptr<VideoDecoderPlayer> video_player_;
+  std::unique_ptr<AudioDecoderPlayer> audio_player_;
   bool has_last_seq_ = false;
   uint16_t last_seq_ = 0;
   bool video_format_reported_ = false;
