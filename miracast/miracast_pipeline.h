@@ -1,0 +1,157 @@
+/*
+ * miracast_pipeline.h
+ * Copyright (C) 2026 youfa.song <vsyfar@gmail.com>
+ *
+ * Distributed under terms of the GPLv2 license.
+ */
+
+#ifndef AV_CAST_MIRACAST_MIRACAST_PIPELINE_H_
+#define AV_CAST_MIRACAST_MIRACAST_PIPELINE_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "base/errors.h"
+#include "base/third_party/sigslot/sigslot.h"
+#include "media/foundation/media_frame.h"
+#include "media/foundation/media_meta.h"
+
+namespace ave {
+namespace base {
+namespace net {
+class AsyncPacketSocket;
+class AsyncUDPSocket;
+class SocketAddress;
+class SocketThread;
+}  // namespace net
+}  // namespace base
+
+namespace media {
+namespace mpeg2ts {
+class TSParser;
+}  // namespace mpeg2ts
+}  // namespace media
+
+namespace cast {
+namespace miracast {
+
+struct MiracastMediaStats {
+  uint16_t local_rtp_port = 0;
+  uint64_t rtp_packets_received = 0;
+  uint64_t rtp_packets_lost = 0;
+  uint64_t ts_packets_parsed = 0;
+  uint64_t video_frames_demuxed = 0;
+  uint64_t audio_frames_demuxed = 0;
+  uint64_t bytes_received = 0;
+  int video_width = 0;
+  int video_height = 0;
+  std::string video_mime;
+  std::string audio_mime;
+};
+
+struct MiracastPipelineConfig {
+  // Local UDP port to bind for RTP reception. 0 lets the OS assign an
+  // ephemeral port.
+  uint16_t rtp_port = 19000;
+  // UDP SO_RCVBUF size in bytes (helps absorb 1080p60 bursts).
+  int udp_recv_buffer_bytes = 2 * 1024 * 1024;
+  // Optional external SocketThread for UDP reception + MPEG-2 TS demux.
+  base::net::SocketThread* media_thread = nullptr;
+};
+
+// Media data plane for Miracast Sink:
+//   UDP RTP (PT=33 MP2T) -> RTP depacketizer + seq loss detector
+//                        -> media::mpeg2ts::TSParser
+//                        -> demuxed Video/Audio MediaFrame delivery
+class MiracastPipeline : public sigslot::has_slots<> {
+ public:
+  class Listener {
+   public:
+    virtual ~Listener() = default;
+
+    // Called when RTP sequence-number gap indicates packet loss (used by
+    // MiracastSink to trigger M13 wfd_idr_request).
+    virtual void OnPacketLoss(uint32_t /*lost_packets*/) {}
+
+    // Called when raw 188-byte MPEG-2 TS packets are extracted (e.g. for dump).
+    virtual void OnTsPacket(const uint8_t* /*ts_packet*/, size_t /*size*/) {}
+
+    virtual void OnVideoFormatChanged(
+        const std::shared_ptr<media::MediaMeta>& /*format*/) {}
+    virtual void OnAudioFormatChanged(
+        const std::shared_ptr<media::MediaMeta>& /*format*/) {}
+
+    virtual void OnVideoFrame(
+        const std::shared_ptr<media::MediaFrame>& /*frame*/) {}
+    virtual void OnAudioFrame(
+        const std::shared_ptr<media::MediaFrame>& /*frame*/) {}
+
+    virtual void OnPipelineError(status_t /*error*/) {}
+  };
+
+  explicit MiracastPipeline(const MiracastPipelineConfig& config = {});
+  ~MiracastPipeline() override;
+
+  MiracastPipeline(const MiracastPipeline&) = delete;
+  MiracastPipeline& operator=(const MiracastPipeline&) = delete;
+
+  // Registers or clears the listener synchronously on media_thread_.
+  void SetListener(Listener* listener);
+
+  // Binds the UDP RTP socket and prepares the MPEG-2 TS demuxer.
+  // Returns OK once the socket is bound; local_rtp_port() then holds the
+  // concrete bound port.
+  status_t Start();
+
+  // Synchronously stops UDP reception and resets the TS demuxer.
+  // Guaranteed no listener callbacks execute after Stop() returns.
+  void Stop();
+
+  bool IsRunning() const;
+  uint16_t local_rtp_port() const;
+  MiracastMediaStats GetStats() const;
+
+  // Injects a single RTP/UDP (or raw TS) datagram directly into the pipeline
+  // (primarily for unit testing and offline replay).
+  status_t FeedRtpPacket(const uint8_t* data, size_t size);
+
+ private:
+  void OnUdpRead(base::net::AsyncPacketSocket* socket,
+                 const uint8_t* data,
+                 size_t size,
+                 const base::net::SocketAddress& remote_addr,
+                 int64_t timestamp_us);
+  void OnUdpClose(base::net::AsyncPacketSocket* socket, int32_t error);
+
+  status_t ProcessDatagramOnThread(const uint8_t* data, size_t size);
+  void FeedTsPayloadOnThread(const uint8_t* payload, size_t size);
+  void DrainDemuxedFramesOnThread();
+  void RunOnMediaThreadSync(std::function<void()> task);
+
+  MiracastPipelineConfig config_;
+  std::unique_ptr<base::net::SocketThread> owned_thread_;
+  base::net::SocketThread* media_thread_ = nullptr;
+
+  mutable std::mutex stats_mutex_;
+  MiracastMediaStats stats_;
+  bool running_ = false;
+
+  // Media-thread-only state.
+  Listener* listener_ = nullptr;
+  std::unique_ptr<base::net::AsyncUDPSocket> udp_socket_;
+  std::unique_ptr<media::mpeg2ts::TSParser> ts_parser_;
+  bool has_last_seq_ = false;
+  uint16_t last_seq_ = 0;
+  bool video_format_reported_ = false;
+  bool audio_format_reported_ = false;
+};
+
+}  // namespace miracast
+}  // namespace cast
+}  // namespace ave
+
+#endif  // AV_CAST_MIRACAST_MIRACAST_PIPELINE_H_

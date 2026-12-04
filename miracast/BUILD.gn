@@ -1,0 +1,70 @@
+import("//base/build/ave.gni")
+
+ave_library("miracast") {
+  visibility = [ "*" ]
+  sources = [
+    "miracast_config.h",
+    "miracast_observer.h",
+    "miracast_pipeline.cc",
+    "miracast_pipeline.h",
+    "miracast_session.cc",
+    "miracast_session.h",
+    "miracast_sink.cc",
+    "miracast_sink.h",
+    "rtsp_message.cc",
+    "rtsp_message.h",
+    "wfd/wfd_capabilities.cc",
+    "wfd/wfd_capabilities.h",
+    "wfd/wfd_device_info.cc",
+    "wfd/wfd_device_info.h",
+    "wfd/wfd_parameters.cc",
+    "wfd/wfd_parameters.h",
+    "wfd/wfd_types.h",
+  ]
+
+  deps = [
+    "//base:logging",
+    "//base:utils",
+    "//base/net",
+    "//base/net:async_socket",
+    "//base/net/wifi_p2p",
+    "//media/audio:audio_channel_layout",
+    "//media/foundation:aac_util",
+    "//media/foundation:media_defs",
+    "//media/foundation:media_frame",
+    "//media/foundation:media_meta",
+    "//media/modules/mpeg2ts",
+  ]
+}
+
+if (is_linux && !is_android) {
+  ave_source_set("miracast_unittests_source") {
+    testonly = true
+    visibility = [ "*" ]
+    sources = [
+      "tests/miracast_pipeline_test.cc",
+      "tests/miracast_session_test.cc",
+      "tests/wfd_device_info_test.cc",
+      "tests/wfd_parameters_test.cc",
+    ]
+    deps = [
+      ":miracast",
+      "//base:logging",
+      "//base:utils",
+      "//base/net",
+      "//base/net:async_socket",
+      "//base/net/wifi_p2p",
+      "//test:test_support",
+    ]
+  }
+
+  ave_executable("miracast_unittests") {
+    testonly = true
+    visibility = [ "*" ]
+    deps = [
+      ":miracast_unittests_source",
+      "//test:test_main",
+      "//test:test_support",
+    ]
+  }
+}

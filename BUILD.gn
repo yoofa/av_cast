@@ -1,0 +1,32 @@
+import("//base/build/ave.gni")
+
+group("default") {
+  testonly = true
+  deps = [ "//av_cast/miracast" ]
+
+  if (is_linux && !is_android) {
+    deps += [
+      ":miracast_sink_cli",
+      "//av_cast/miracast:miracast_unittests",
+    ]
+  }
+
+  if (is_android) {
+    deps += [
+      "//av_cast/android",
+      "//av_cast/examples/android",
+    ]
+  }
+}
+
+if (is_linux && !is_android) {
+  ave_executable("miracast_sink_cli") {
+    visibility = [ "*" ]
+    sources = [ "examples/linux/miracast_sink_cli.cc" ]
+    deps = [
+      "//av_cast/miracast",
+      "//base:logging",
+      "//base:utils",
+    ]
+  }
+}

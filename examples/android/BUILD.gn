@@ -1,0 +1,60 @@
+import("//base/build/ave.gni")
+
+if (is_android) {
+  import("//build/config/android/rules.gni")
+  import("//third_party/jni_zero/jni_zero.gni")
+
+  group("android") {
+    deps = [ ":MiracastSinkDemo" ]
+  }
+
+  ave_shared_library("libmiracast_sink_demo") {
+    output_name = "miracast_sink_demo_android"
+    sources = [ "jni/jni_onload.cc" ]
+    deps = [
+      "//av_cast/android:miracast_android_jni",
+      "//av_cast/miracast",
+      "//base/android:ave_jni",
+      "//base/net/wifi_p2p",
+      "//third_party/jni_zero",
+    ]
+    libs = [ "android" ]
+    suppressed_configs += [ "//build/config/android:hide_all_but_jni_onload" ]
+    configs += [ "//build/config/android:hide_all_but_jni" ]
+  }
+
+  android_resources("miracast_sink_demo_resources") {
+    sources = [
+      "res/layout/activity_main.xml",
+      "res/values/strings.xml",
+    ]
+  }
+
+  ave_android_library("miracast_sink_demo_java") {
+    sources = [ "java/io/github/yoofa/cast/miracastdemo/MainActivity.java" ]
+    resources_package = "io.github.yoofa.cast.miracastdemo"
+    deps = [
+      ":miracast_sink_demo_resources",
+      "//av_cast/android:miracast_android_java",
+      "//base/android:ave_base_java",
+      "//base/net/wifi_p2p:wifi_p2p_java",
+      "//third_party/androidx:androidx_annotation_annotation_java",
+    ]
+  }
+
+  generate_jni_registration("miracast_sink_demo_jni_registration") {
+    java_targets = [ ":MiracastSinkDemo" ]
+    native_deps = [ ":libmiracast_sink_demo" ]
+  }
+
+  ave_android_apk("MiracastSinkDemo") {
+    apk_name = "MiracastSinkDemo"
+    android_manifest = "AndroidManifest.xml"
+    min_sdk_version = 26
+    target_sdk_version = 34
+
+    deps = [ ":miracast_sink_demo_java" ]
+    srcjar_deps = [ ":miracast_sink_demo_jni_registration" ]
+    shared_libraries = [ ":libmiracast_sink_demo" ]
+  }
+}

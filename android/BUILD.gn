@@ -1,0 +1,50 @@
+import("//base/build/ave.gni")
+
+if (is_android) {
+  import("//build/config/android/rules.gni")
+  import("//third_party/jni_zero/jni_zero.gni")
+
+  group("android") {
+    deps = [
+      ":miracast_android_java",
+      ":miracast_android_jni",
+    ]
+  }
+
+  generate_jni("generated_miracast_jni") {
+    sources = [ "java/io/github/yoofa/cast/miracast/MiracastSink.java" ]
+    namespace = "ave::jni"
+  }
+
+  ave_android_library("miracast_android_java") {
+    visibility = [ "*" ]
+    sources = [
+      "java/io/github/yoofa/cast/miracast/MiracastPeer.java",
+      "java/io/github/yoofa/cast/miracast/MiracastSink.java",
+    ]
+    deps = [
+      ":generated_miracast_jni_java",
+      "//base/android:ave_base_java",
+      "//base/net/wifi_p2p:wifi_p2p_java",
+      "//third_party/androidx:androidx_annotation_annotation_java",
+      "//third_party/jni_zero:jni_zero_java",
+    ]
+  }
+
+  ave_library("miracast_android_jni") {
+    visibility = [ "*" ]
+    sources = [
+      "jni/miracast_sink_jni.cc",
+      "jni/miracast_sink_jni.h",
+    ]
+    deps = [
+      ":generated_miracast_jni",
+      "//av_cast/miracast",
+      "//base:logging",
+      "//base:utils",
+      "//base/android:ave_jni",
+      "//base/net/wifi_p2p",
+      "//third_party/jni_zero",
+    ]
+  }
+}
