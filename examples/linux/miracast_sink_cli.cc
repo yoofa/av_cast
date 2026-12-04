@@ -26,7 +26,6 @@ namespace {
 using ave::OK;
 using ave::status_t;
 using ave::StatusToString;
-using ave::cast::miracast::kDefaultMiracastRtpPort;
 using ave::cast::miracast::kDefaultWfdRtspPort;
 using ave::cast::miracast::MiracastConfig;
 using ave::cast::miracast::MiracastMediaStats;
@@ -63,14 +62,14 @@ class CliObserver final : public MiracastObserver,
   }
 
   ~CliObserver() override {
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     if (dump_file_.is_open()) {
       dump_file_.close();
     }
   }
 
   void OnStateChanged(MiracastSinkState state) override {
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     std::cout << "[event] State -> " << MiracastSinkStateToString(state)
               << std::endl;
     if (dump_file_.is_open() && state != MiracastSinkState::kStreaming) {
@@ -79,7 +78,7 @@ class CliObserver final : public MiracastObserver,
   }
 
   void OnPeersChanged(const std::vector<MiracastPeer>& peers) override {
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     std::cout << "[event] Peers (" << peers.size() << "):" << std::endl;
     for (const auto& p : peers) {
       std::cout << "  " << p.device_address << "  name=\"" << p.device_name
@@ -95,7 +94,7 @@ class CliObserver final : public MiracastObserver,
 
   void OnConnectionRequested(
       const ave::base::WifiP2pConnectionRequest& req) override {
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     std::cout << "[event] ConnectionRequested peer=" << req.peer_address
               << " name=\"" << req.peer_name << "\" method="
               << ave::base::net::wifi_p2p::WifiP2pWpsMethodToString(
@@ -107,7 +106,7 @@ class CliObserver final : public MiracastObserver,
   }
 
   void OnParametersNegotiated(const WfdSessionParameters& params) override {
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     std::cout << "[event] WFD Parameters negotiated:";
     if (params.video && params.video->mode.IsValid()) {
       std::cout << " video=" << params.video->mode.width << "x"
@@ -126,19 +125,19 @@ class CliObserver final : public MiracastObserver,
   }
 
   void OnError(status_t error, const std::string& detail) override {
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     std::cout << "[event] Error: " << StatusToString(error) << " (" << detail
               << ")" << std::endl;
   }
 
   void OnPacketLoss(uint32_t lost_packets) override {
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     std::cout << "[media] RTP packet loss detected: " << lost_packets
               << " packets" << std::endl;
   }
 
   void OnTsPacket(const uint8_t* ts_packet, size_t size) override {
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     if (dump_file_.is_open()) {
       dump_file_.write(reinterpret_cast<const char*>(ts_packet),
                        static_cast<std::streamsize>(size));
@@ -155,7 +154,7 @@ class CliObserver final : public MiracastObserver,
     if (!format) {
       return;
     }
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     std::cout << "[media] Video format: " << format->mime() << " "
               << format->width() << "x" << format->height() << std::endl;
   }
@@ -165,7 +164,7 @@ class CliObserver final : public MiracastObserver,
     if (!format) {
       return;
     }
-    std::lock_guard<std::mutex> lock(io_mutex_);
+    std::scoped_lock lock(io_mutex_);
     std::cout << "[media] Audio format: " << format->mime() << " "
               << format->sample_rate() << "Hz" << std::endl;
   }
@@ -295,7 +294,8 @@ int main(int argc, char** argv) {
     }
     if (cmd == "quit" || cmd == "exit") {
       break;
-    } else if (cmd == "help") {
+    }
+    if (cmd == "help") {
       PrintHelp();
     } else if (cmd == "start") {
       std::cout << "Start -> " << StatusToString(sink.Start()) << std::endl;

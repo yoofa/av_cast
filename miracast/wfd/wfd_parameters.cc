@@ -34,7 +34,7 @@ std::string Trim(const std::string& s) {
 }
 
 std::string ToLower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+  std::ranges::transform(s, s.begin(), [](unsigned char c) {
     return static_cast<char>(std::tolower(c));
   });
   return s;
@@ -313,7 +313,7 @@ bool ParseWfdClientRtpPortsValue(const std::string& value,
   out->profile = profile;
   out->rtp_port0 = p0;
   out->rtp_port1 = p1;
-  if (mode_s.rfind("mode=", 0) == 0) {
+  if (mode_s.starts_with("mode=")) {
     out->mode = mode_s.substr(5);
   } else if (!mode_s.empty()) {
     out->mode = mode_s;

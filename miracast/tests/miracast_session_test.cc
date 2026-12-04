@@ -14,6 +14,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -45,7 +46,7 @@ class FakeRtspTransport final : public RtspTransport {
 
   status_t Connect(const std::string& host, uint16_t port) override {
     {
-      std::lock_guard<std::mutex> lock(mu_);
+      std::scoped_lock lock(mu_);
       connected_host_ = host;
       connected_port_ = port;
       ++connect_calls_;
@@ -67,7 +68,7 @@ class FakeRtspTransport final : public RtspTransport {
   }
 
   status_t Send(const uint8_t* data, size_t size) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     std::vector<RtspMessage> parsed;
     EXPECT_EQ(outgoing_framer_.Feed(data, size, &parsed), OK);
     for (auto& m : parsed) {
@@ -78,7 +79,7 @@ class FakeRtspTransport final : public RtspTransport {
   }
 
   void Close() override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     closed_ = true;
     cv_.notify_all();
   }
@@ -91,7 +92,7 @@ class FakeRtspTransport final : public RtspTransport {
       }
       if (byte_by_byte) {
         for (char c : raw) {
-          const uint8_t b = static_cast<uint8_t>(c);
+          const auto b = static_cast<uint8_t>(c);
           listener_->OnDataReceived(&b, 1);
         }
       } else {
@@ -108,12 +109,12 @@ class FakeRtspTransport final : public RtspTransport {
   }
 
   RtspMessage GetSent(size_t idx) {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     return sent_messages_.at(idx);
   }
 
   size_t SentCount() {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     return sent_messages_.size();
   }
 
@@ -135,33 +136,33 @@ class FakeRtspTransport final : public RtspTransport {
 class RecordingSessionListener final : public MiracastSession::Listener {
  public:
   void OnSessionStateChanged(MiracastSessionState state) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     states_.push_back(state);
     cv_.notify_all();
   }
 
   void OnParametersNegotiated(const WfdSessionParameters& params) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     negotiated_params_ = params;
     has_params_ = true;
     cv_.notify_all();
   }
 
   void OnTransportNegotiated(const WfdTransportInfo& transport) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     transport_ = transport;
     has_transport_ = true;
     cv_.notify_all();
   }
 
   void OnStandbyRequested() override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     standby_count_++;
     cv_.notify_all();
   }
 
   void OnSessionError(status_t error, const std::string& detail) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     last_error_ = error;
     last_error_detail_ = detail;
     error_count_++;
@@ -169,7 +170,7 @@ class RecordingSessionListener final : public MiracastSession::Listener {
   }
 
   void OnSessionClosed() override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     closed_count_++;
     cv_.notify_all();
   }
@@ -532,7 +533,9 @@ class FakeWifiP2pManager final : public base::WifiP2pManager {
 
   base::WifiP2pObserver* observer() const { return observer_; }
 
-  base::WifiP2pLocalDevice local_{"02:00:00:00:00:01", "FakeSink", {}};
+  base::WifiP2pLocalDevice local_{.device_address = "02:00:00:00:00:01",
+                                  .device_name = "FakeSink",
+                                  .wfd_subelements = {}};
   bool discovering_ = false;
   bool listening_ = false;
   int disconnect_calls = 0;
@@ -544,17 +547,17 @@ class FakeWifiP2pManager final : public base::WifiP2pManager {
 class RecordingSinkObserver final : public MiracastObserver {
  public:
   void OnStateChanged(MiracastSinkState state) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     states_.push_back(state);
     cv_.notify_all();
   }
   void OnPeersChanged(const std::vector<MiracastPeer>& peers) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     peers_ = peers;
     cv_.notify_all();
   }
   void OnError(status_t error, const std::string& detail) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     last_error_ = error;
     last_detail_ = detail;
     cv_.notify_all();
@@ -593,7 +596,7 @@ TEST(MiracastSinkTest, PublishesWfdIeDiscoversSourceAndNegotiatesSession) {
   cfg.session_config.transport_factory = [&](base::net::SocketThread* t) {
     auto ptr = std::make_unique<FakeRtspTransport>(t);
     {
-      std::lock_guard<std::mutex> lock(rtsp_mu);
+      std::scoped_lock lock(rtsp_mu);
       rtsp_ptr = ptr.get();
     }
     rtsp_cv.notify_all();
@@ -732,12 +735,12 @@ TEST(MiracastSessionTest, RealLoopbackTcpEndToEndNegotiation) {
     std::vector<RtspMessage> rx;
     auto recv_next = [&]() -> bool {
       while (rx.empty()) {
-        uint8_t buf[2048];
-        ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
+        std::array<uint8_t, 2048> buf{};
+        ssize_t n = ::recv(client_fd, buf.data(), buf.size(), 0);
         if (n <= 0) {
           return false;
         }
-        if (framer.Feed(buf, static_cast<size_t>(n), &rx) != OK) {
+        if (framer.Feed(buf.data(), static_cast<size_t>(n), &rx) != OK) {
           return false;
         }
       }

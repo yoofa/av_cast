@@ -188,8 +188,8 @@ const char* MiracastSessionStateToString(MiracastSessionState state) {
   return "UNKNOWN";
 }
 
-MiracastSession::MiracastSession(const MiracastSessionConfig& config)
-    : config_(config) {
+MiracastSession::MiracastSession(MiracastSessionConfig config)
+    : config_(std::move(config)) {
   if (config_.event_thread) {
     event_thread_ = config_.event_thread;
   } else {
@@ -296,22 +296,22 @@ status_t MiracastSession::Resume() {
 }
 
 MiracastSessionState MiracastSession::GetState() const {
-  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  std::scoped_lock lock(snapshot_mutex_);
   return state_snapshot_;
 }
 
 std::string MiracastSession::GetSessionId() const {
-  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  std::scoped_lock lock(snapshot_mutex_);
   return session_id_snapshot_;
 }
 
 WfdSessionParameters MiracastSession::GetNegotiatedParameters() const {
-  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  std::scoped_lock lock(snapshot_mutex_);
   return negotiated_params_snapshot_;
 }
 
 WfdTransportInfo MiracastSession::GetTransportInfo() const {
-  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  std::scoped_lock lock(snapshot_mutex_);
   return transport_info_snapshot_;
 }
 
@@ -341,7 +341,7 @@ void MiracastSession::StartOnThread(uint64_t generation,
   last_idr_request_ms_ = 0;
 
   {
-    std::lock_guard<std::mutex> lock(snapshot_mutex_);
+    std::scoped_lock lock(snapshot_mutex_);
     session_id_snapshot_.clear();
     negotiated_params_snapshot_ = {};
     transport_info_snapshot_ = {};
@@ -642,7 +642,7 @@ void MiracastSession::HandleSetParameterOnThread(const RtspMessage& req,
 
   negotiated_params_ = updated;
   {
-    std::lock_guard<std::mutex> lock(snapshot_mutex_);
+    std::scoped_lock lock(snapshot_mutex_);
     negotiated_params_snapshot_ = negotiated_params_;
   }
 
@@ -654,10 +654,8 @@ void MiracastSession::HandleSetParameterOnThread(const RtspMessage& req,
     return;
   }
 
-  if (has_session_params && !trigger.has_value() && listener_) {
-    listener_->OnParametersNegotiated(negotiated_params_);
-  } else if (has_session_params && trigger.has_value() && listener_) {
-    // Some Sources combine M4 parameters and M5 trigger in one SET_PARAMETER.
+  if (has_session_params && listener_) {
+    // Covers both standalone M4 and combined M4+M5 SET_PARAMETER requests.
     listener_->OnParametersNegotiated(negotiated_params_);
   }
 
@@ -772,7 +770,7 @@ void MiracastSession::HandleResponseOnThread(const RtspMessage& resp) {
       transport_info_ = transport_info;
 
       {
-        std::lock_guard<std::mutex> lock(snapshot_mutex_);
+        std::scoped_lock lock(snapshot_mutex_);
         session_id_snapshot_ = session_id_;
         transport_info_snapshot_ = transport_info_;
       }
@@ -972,7 +970,7 @@ void MiracastSession::TransitionStateOnThread(MiracastSessionState new_state) {
                    << MiracastSessionStateToString(new_state);
   state_ = new_state;
   {
-    std::lock_guard<std::mutex> lock(snapshot_mutex_);
+    std::scoped_lock lock(snapshot_mutex_);
     state_snapshot_ = state_;
   }
   if (listener_) {

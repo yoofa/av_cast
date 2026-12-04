@@ -245,7 +245,7 @@ status_t RtspMessageFramer::ParseHeaderBlock(const std::string& header_block,
   }
 
   RtspMessage msg;
-  if (start_line.rfind("RTSP/", 0) == 0) {
+  if (start_line.starts_with("RTSP/")) {
     // Response: RTSP/1.0 200 OK
     msg.type = RtspMessage::Type::kResponse;
     std::istringstream sl(start_line);
@@ -267,7 +267,7 @@ status_t RtspMessageFramer::ParseHeaderBlock(const std::string& header_block,
     if (!(sl >> msg.method >> msg.uri >> msg.version)) {
       return BAD_VALUE;
     }
-    if (msg.version.rfind("RTSP/", 0) != 0) {
+    if (!msg.version.starts_with("RTSP/")) {
       return BAD_VALUE;
     }
   }

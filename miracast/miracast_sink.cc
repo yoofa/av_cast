@@ -16,12 +16,13 @@ namespace ave {
 namespace cast {
 namespace miracast {
 
-MiracastSink::MiracastSink(const MiracastConfig& config)
-    : MiracastSink(config, nullptr) {}
+MiracastSink::MiracastSink(MiracastConfig config)
+    : MiracastSink(std::move(config), nullptr) {}
 
-MiracastSink::MiracastSink(const MiracastConfig& config,
+MiracastSink::MiracastSink(MiracastConfig config,
                            std::unique_ptr<base::WifiP2pManager> p2p_manager)
-    : config_(config), injected_p2p_manager_(std::move(p2p_manager)) {}
+    : config_(std::move(config)),
+      injected_p2p_manager_(std::move(p2p_manager)) {}
 
 MiracastSink::~MiracastSink() {
   Shutdown();
@@ -129,7 +130,7 @@ void MiracastSink::Shutdown() {
     initialized_ = false;
     peers_.clear();
     {
-      std::lock_guard<std::mutex> lock(snapshot_mutex_);
+      std::scoped_lock lock(snapshot_mutex_);
       peers_snapshot_.clear();
       negotiated_params_snapshot_.reset();
       state_snapshot_ = MiracastSinkState::kUninitialized;
@@ -138,7 +139,7 @@ void MiracastSink::Shutdown() {
   });
 
   {
-    std::lock_guard<std::mutex> lock(media_sink_mutex_);
+    std::scoped_lock lock(media_sink_mutex_);
     media_sink_ = nullptr;
   }
 
@@ -346,28 +347,28 @@ void MiracastSink::SetObserver(MiracastObserver* observer) {
 void MiracastSink::SetMediaSink(MiracastPipeline::Listener* sink) {
   if (media_thread_ && !media_thread_->IsCurrent()) {
     media_thread_->Invoke([this, sink]() {
-      std::lock_guard<std::mutex> lock(media_sink_mutex_);
+      std::scoped_lock lock(media_sink_mutex_);
       media_sink_ = sink;
     });
   } else {
-    std::lock_guard<std::mutex> lock(media_sink_mutex_);
+    std::scoped_lock lock(media_sink_mutex_);
     media_sink_ = sink;
   }
 }
 
 MiracastSinkState MiracastSink::GetState() const {
-  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  std::scoped_lock lock(snapshot_mutex_);
   return state_snapshot_;
 }
 
 std::vector<MiracastPeer> MiracastSink::GetPeers() const {
-  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  std::scoped_lock lock(snapshot_mutex_);
   return peers_snapshot_;
 }
 
 std::optional<WfdSessionParameters> MiracastSink::GetNegotiatedParameters()
     const {
-  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  std::scoped_lock lock(snapshot_mutex_);
   return negotiated_params_snapshot_;
 }
 
@@ -406,7 +407,7 @@ void MiracastSink::OnPeersChanged(const std::vector<base::WifiP2pPeer>& peers) {
 
   peers_ = converted;
   {
-    std::lock_guard<std::mutex> lock(snapshot_mutex_);
+    std::scoped_lock lock(snapshot_mutex_);
     peers_snapshot_ = peers_;
   }
   if (observer_) {
@@ -520,7 +521,7 @@ void MiracastSink::OnSessionStateChanged(MiracastSessionState state) {
 
 void MiracastSink::OnParametersNegotiated(const WfdSessionParameters& params) {
   {
-    std::lock_guard<std::mutex> lock(snapshot_mutex_);
+    std::scoped_lock lock(snapshot_mutex_);
     negotiated_params_snapshot_ = params;
   }
   if (observer_) {
@@ -569,14 +570,14 @@ void MiracastSink::OnPacketLoss(uint32_t lost_packets) {
       }
     });
   }
-  std::lock_guard<std::mutex> lock(media_sink_mutex_);
+  std::scoped_lock lock(media_sink_mutex_);
   if (media_sink_) {
     media_sink_->OnPacketLoss(lost_packets);
   }
 }
 
 void MiracastSink::OnTsPacket(const uint8_t* ts_packet, size_t size) {
-  std::lock_guard<std::mutex> lock(media_sink_mutex_);
+  std::scoped_lock lock(media_sink_mutex_);
   if (media_sink_) {
     media_sink_->OnTsPacket(ts_packet, size);
   }
@@ -584,7 +585,7 @@ void MiracastSink::OnTsPacket(const uint8_t* ts_packet, size_t size) {
 
 void MiracastSink::OnVideoFormatChanged(
     const std::shared_ptr<media::MediaMeta>& format) {
-  std::lock_guard<std::mutex> lock(media_sink_mutex_);
+  std::scoped_lock lock(media_sink_mutex_);
   if (media_sink_) {
     media_sink_->OnVideoFormatChanged(format);
   }
@@ -592,7 +593,7 @@ void MiracastSink::OnVideoFormatChanged(
 
 void MiracastSink::OnAudioFormatChanged(
     const std::shared_ptr<media::MediaMeta>& format) {
-  std::lock_guard<std::mutex> lock(media_sink_mutex_);
+  std::scoped_lock lock(media_sink_mutex_);
   if (media_sink_) {
     media_sink_->OnAudioFormatChanged(format);
   }
@@ -600,7 +601,7 @@ void MiracastSink::OnAudioFormatChanged(
 
 void MiracastSink::OnVideoFrame(
     const std::shared_ptr<media::MediaFrame>& frame) {
-  std::lock_guard<std::mutex> lock(media_sink_mutex_);
+  std::scoped_lock lock(media_sink_mutex_);
   if (media_sink_) {
     media_sink_->OnVideoFrame(frame);
   }
@@ -608,7 +609,7 @@ void MiracastSink::OnVideoFrame(
 
 void MiracastSink::OnAudioFrame(
     const std::shared_ptr<media::MediaFrame>& frame) {
-  std::lock_guard<std::mutex> lock(media_sink_mutex_);
+  std::scoped_lock lock(media_sink_mutex_);
   if (media_sink_) {
     media_sink_->OnAudioFrame(frame);
   }
@@ -620,7 +621,7 @@ void MiracastSink::OnPipelineError(status_t error) {
       NotifyErrorOnThread(error, "Media pipeline error");
     });
   }
-  std::lock_guard<std::mutex> lock(media_sink_mutex_);
+  std::scoped_lock lock(media_sink_mutex_);
   if (media_sink_) {
     media_sink_->OnPipelineError(error);
   }
@@ -689,7 +690,7 @@ void MiracastSink::TeardownSessionAndPipelineOnThread() {
     pipeline_.reset();
   }
   {
-    std::lock_guard<std::mutex> lock(snapshot_mutex_);
+    std::scoped_lock lock(snapshot_mutex_);
     negotiated_params_snapshot_.reset();
   }
 }
@@ -722,7 +723,7 @@ void MiracastSink::TransitionStateOnThread(MiracastSinkState new_state) {
                    << MiracastSinkStateToString(new_state);
   state_ = new_state;
   {
-    std::lock_guard<std::mutex> lock(snapshot_mutex_);
+    std::scoped_lock lock(snapshot_mutex_);
     state_snapshot_ = state_;
   }
   if (observer_) {

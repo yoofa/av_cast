@@ -136,7 +136,7 @@ TEST(RtspMessageTest, FramerHandlesFragmentedAndPipelinedMessages) {
   std::vector<RtspMessage> out;
   // Feed 1 byte at a time to stress incremental framing.
   for (char c : combined) {
-    const uint8_t b = static_cast<uint8_t>(c);
+    const auto b = static_cast<uint8_t>(c);
     ASSERT_EQ(framer.Feed(&b, 1, &out), OK);
   }
 

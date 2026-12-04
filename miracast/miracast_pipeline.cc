@@ -55,7 +55,7 @@ bool ParseRtpHeader(const uint8_t* data, size_t size, ParsedRtpHeader* out) {
     if (offset + 4 > size) {
       return false;
     }
-    const uint16_t ext_words = static_cast<uint16_t>(
+    const auto ext_words = static_cast<uint16_t>(
         (static_cast<uint16_t>(data[offset + 2]) << 8) | data[offset + 3]);
     offset += 4 + static_cast<size_t>(ext_words) * 4;
     if (offset > size) {
@@ -161,7 +161,7 @@ status_t MiracastPipeline::Start() {
 
     const uint16_t bound_port = udp_socket_->GetLocalAddress().port();
     {
-      std::lock_guard<std::mutex> lock(stats_mutex_);
+      std::scoped_lock lock(stats_mutex_);
       stats_ = {};
       stats_.local_rtp_port = bound_port;
       running_ = true;
@@ -179,7 +179,7 @@ void MiracastPipeline::Stop() {
     return;
   }
   {
-    std::lock_guard<std::mutex> lock(stats_mutex_);
+    std::scoped_lock lock(stats_mutex_);
     if (!running_) {
       return;
     }
@@ -201,7 +201,7 @@ void MiracastPipeline::Stop() {
     audio_format_reported_ = false;
 
     {
-      std::lock_guard<std::mutex> lock(stats_mutex_);
+      std::scoped_lock lock(stats_mutex_);
       running_ = false;
       stats_.local_rtp_port = 0;
     }
@@ -209,17 +209,17 @@ void MiracastPipeline::Stop() {
 }
 
 bool MiracastPipeline::IsRunning() const {
-  std::lock_guard<std::mutex> lock(stats_mutex_);
+  std::scoped_lock lock(stats_mutex_);
   return running_;
 }
 
 uint16_t MiracastPipeline::local_rtp_port() const {
-  std::lock_guard<std::mutex> lock(stats_mutex_);
+  std::scoped_lock lock(stats_mutex_);
   return stats_.local_rtp_port;
 }
 
 MiracastMediaStats MiracastPipeline::GetStats() const {
-  std::lock_guard<std::mutex> lock(stats_mutex_);
+  std::scoped_lock lock(stats_mutex_);
   return stats_;
 }
 
@@ -260,7 +260,7 @@ status_t MiracastPipeline::ProcessDatagramOnThread(const uint8_t* data,
   }
 
   {
-    std::lock_guard<std::mutex> lock(stats_mutex_);
+    std::scoped_lock lock(stats_mutex_);
     stats_.bytes_received += size;
   }
 
@@ -283,8 +283,8 @@ status_t MiracastPipeline::ProcessDatagramOnThread(const uint8_t* data,
 
   uint32_t lost_packets = 0;
   if (has_last_seq_) {
-    const uint16_t expected = static_cast<uint16_t>(last_seq_ + 1);
-    const uint16_t diff = static_cast<uint16_t>(rtp.sequence_number - expected);
+    const auto expected = static_cast<uint16_t>(last_seq_ + 1);
+    const auto diff = static_cast<uint16_t>(rtp.sequence_number - expected);
     if (diff > 0 && diff < 0x8000) {
       lost_packets = diff;
       last_seq_ = rtp.sequence_number;
@@ -299,7 +299,7 @@ status_t MiracastPipeline::ProcessDatagramOnThread(const uint8_t* data,
   }
 
   {
-    std::lock_guard<std::mutex> lock(stats_mutex_);
+    std::scoped_lock lock(stats_mutex_);
     stats_.rtp_packets_received += 1;
     stats_.rtp_packets_lost += lost_packets;
   }
@@ -340,7 +340,7 @@ void MiracastPipeline::FeedTsPayloadOnThread(const uint8_t* payload,
 
   if (parsed_count > 0) {
     {
-      std::lock_guard<std::mutex> lock(stats_mutex_);
+      std::scoped_lock lock(stats_mutex_);
       stats_.ts_packets_parsed += parsed_count;
     }
     DrainDemuxedFramesOnThread();
@@ -365,7 +365,7 @@ void MiracastPipeline::DrainDemuxedFramesOnThread() {
       if (has_real_info) {
         video_format_reported_ = true;
         {
-          std::lock_guard<std::mutex> lock(stats_mutex_);
+          std::scoped_lock lock(stats_mutex_);
           stats_.video_width = fmt->width();
           stats_.video_height = fmt->height();
           stats_.video_mime = fmt->mime();
@@ -382,7 +382,7 @@ void MiracastPipeline::DrainDemuxedFramesOnThread() {
       status_t err = video_source->DequeueAccessUnit(frame);
       if (err == OK && frame) {
         {
-          std::lock_guard<std::mutex> lock(stats_mutex_);
+          std::scoped_lock lock(stats_mutex_);
           stats_.video_frames_demuxed += 1;
         }
         if (listener_) {
@@ -408,7 +408,7 @@ void MiracastPipeline::DrainDemuxedFramesOnThread() {
       if (has_real_info) {
         audio_format_reported_ = true;
         {
-          std::lock_guard<std::mutex> lock(stats_mutex_);
+          std::scoped_lock lock(stats_mutex_);
           stats_.audio_mime = fmt->mime();
         }
         if (listener_) {
@@ -423,7 +423,7 @@ void MiracastPipeline::DrainDemuxedFramesOnThread() {
       status_t err = audio_source->DequeueAccessUnit(frame);
       if (err == OK && frame) {
         {
-          std::lock_guard<std::mutex> lock(stats_mutex_);
+          std::scoped_lock lock(stats_mutex_);
           stats_.audio_frames_demuxed += 1;
         }
         if (listener_) {

@@ -155,11 +155,10 @@ MiracastSinkJniHolder* FromHandle(jlong handle) {
 }  // namespace
 
 static jlong JNI_MiracastSink_Create(JNIEnv* env,
-                                     const jni_zero::JavaRef<jobject>& j_caller,
-                                     std::string& device_name,
-                                     jint rtp_port) {
-  auto* holder =
-      new MiracastSinkJniHolder(env, j_caller, device_name, rtp_port);
+                                     const jni_zero::JavaRef<jobject>& caller,
+                                     std::string& deviceName,
+                                     jint rtpPort) {
+  auto* holder = new MiracastSinkJniHolder(env, caller, deviceName, rtpPort);
   return reinterpret_cast<jlong>(holder);
 }
 
@@ -183,22 +182,22 @@ static jint JNI_MiracastSink_Stop(JNIEnv* /*env*/, jlong handle) {
 
 static jint JNI_MiracastSink_Connect(JNIEnv* /*env*/,
                                      jlong handle,
-                                     std::string& peer_address) {
+                                     std::string& peerAddress) {
   auto* holder = FromHandle(handle);
-  return holder ? static_cast<jint>(holder->sink()->Connect(peer_address))
+  return holder ? static_cast<jint>(holder->sink()->Connect(peerAddress))
                 : static_cast<jint>(NO_INIT);
 }
 
 static jint JNI_MiracastSink_StartSessionDirect(JNIEnv* /*env*/,
                                                 jlong handle,
-                                                std::string& peer_ip,
-                                                jint rtsp_port) {
+                                                std::string& peerIp,
+                                                jint rtspPort) {
   auto* holder = FromHandle(handle);
-  if (!holder || rtsp_port <= 0 || rtsp_port > 65535) {
+  if (!holder || rtspPort <= 0 || rtspPort > 65535) {
     return static_cast<jint>(BAD_VALUE);
   }
   return static_cast<jint>(holder->sink()->StartSessionDirect(
-      peer_ip, static_cast<uint16_t>(rtsp_port)));
+      peerIp, static_cast<uint16_t>(rtspPort)));
 }
 
 static jint JNI_MiracastSink_RequestIdr(JNIEnv* /*env*/, jlong handle) {

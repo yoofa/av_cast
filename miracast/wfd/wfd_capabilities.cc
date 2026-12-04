@@ -7,6 +7,7 @@
 
 #include "av_cast/miracast/wfd/wfd_capabilities.h"
 
+#include <array>
 #include <cstdio>
 #include <sstream>
 
@@ -17,92 +18,92 @@ namespace miracast {
 namespace {
 
 std::string Hex2(uint8_t v) {
-  char buf[4];
-  std::snprintf(buf, sizeof(buf), "%02x", static_cast<unsigned>(v));
-  return buf;
+  std::array<char, 4> buf{};
+  std::snprintf(buf.data(), buf.size(), "%02x", static_cast<unsigned>(v));
+  return buf.data();
 }
 
 std::string Hex4(uint16_t v) {
-  char buf[8];
-  std::snprintf(buf, sizeof(buf), "%04x", static_cast<unsigned>(v));
-  return buf;
+  std::array<char, 8> buf{};
+  std::snprintf(buf.data(), buf.size(), "%04x", static_cast<unsigned>(v));
+  return buf.data();
 }
 
 std::string Hex8(uint32_t v) {
-  char buf[12];
-  std::snprintf(buf, sizeof(buf), "%08x", static_cast<unsigned>(v));
-  return buf;
+  std::array<char, 12> buf{};
+  std::snprintf(buf.data(), buf.size(), "%08x", static_cast<unsigned>(v));
+  return buf.data();
 }
 
 // CEA Table 5-14 (bits 0..16).
-constexpr WfdVideoMode kCeaModes[] = {
-    {640, 480, 60, false},    // bit 0
-    {720, 480, 60, false},    // bit 1
-    {720, 480, 60, true},     // bit 2
-    {720, 576, 50, false},    // bit 3
-    {720, 576, 50, true},     // bit 4
-    {1280, 720, 30, false},   // bit 5
-    {1280, 720, 60, false},   // bit 6
-    {1920, 1080, 30, false},  // bit 7
-    {1920, 1080, 60, false},  // bit 8
-    {1920, 1080, 60, true},   // bit 9
-    {1280, 720, 25, false},   // bit 10
-    {1280, 720, 50, false},   // bit 11
-    {1920, 1080, 25, false},  // bit 12
-    {1920, 1080, 50, false},  // bit 13
-    {1920, 1080, 50, true},   // bit 14
-    {1280, 720, 24, false},   // bit 15
-    {1920, 1080, 24, false},  // bit 16
-};
+constexpr std::array<WfdVideoMode, 17> kCeaModes = {{
+    {.width = 640, .height = 480, .fps = 60, .interlaced = false},    // bit 0
+    {.width = 720, .height = 480, .fps = 60, .interlaced = false},    // bit 1
+    {.width = 720, .height = 480, .fps = 60, .interlaced = true},     // bit 2
+    {.width = 720, .height = 576, .fps = 50, .interlaced = false},    // bit 3
+    {.width = 720, .height = 576, .fps = 50, .interlaced = true},     // bit 4
+    {.width = 1280, .height = 720, .fps = 30, .interlaced = false},   // bit 5
+    {.width = 1280, .height = 720, .fps = 60, .interlaced = false},   // bit 6
+    {.width = 1920, .height = 1080, .fps = 30, .interlaced = false},  // bit 7
+    {.width = 1920, .height = 1080, .fps = 60, .interlaced = false},  // bit 8
+    {.width = 1920, .height = 1080, .fps = 60, .interlaced = true},   // bit 9
+    {.width = 1280, .height = 720, .fps = 25, .interlaced = false},   // bit 10
+    {.width = 1280, .height = 720, .fps = 50, .interlaced = false},   // bit 11
+    {.width = 1920, .height = 1080, .fps = 25, .interlaced = false},  // bit 12
+    {.width = 1920, .height = 1080, .fps = 50, .interlaced = false},  // bit 13
+    {.width = 1920, .height = 1080, .fps = 50, .interlaced = true},   // bit 14
+    {.width = 1280, .height = 720, .fps = 24, .interlaced = false},   // bit 15
+    {.width = 1920, .height = 1080, .fps = 24, .interlaced = false},  // bit 16
+}};
 
 // VESA Table 5-15 (common bits 0..28).
-constexpr WfdVideoMode kVesaModes[] = {
-    {800, 600, 30, false},    // bit 0
-    {800, 600, 60, false},    // bit 1
-    {1024, 768, 30, false},   // bit 2
-    {1024, 768, 60, false},   // bit 3
-    {1152, 864, 30, false},   // bit 4
-    {1152, 864, 60, false},   // bit 5
-    {1280, 768, 30, false},   // bit 6
-    {1280, 768, 60, false},   // bit 7
-    {1280, 800, 30, false},   // bit 8
-    {1280, 800, 60, false},   // bit 9
-    {1360, 768, 30, false},   // bit 10
-    {1360, 768, 60, false},   // bit 11
-    {1366, 768, 30, false},   // bit 12
-    {1366, 768, 60, false},   // bit 13
-    {1280, 1024, 30, false},  // bit 14
-    {1280, 1024, 60, false},  // bit 15
-    {1400, 1050, 30, false},  // bit 16
-    {1400, 1050, 60, false},  // bit 17
-    {1440, 900, 30, false},   // bit 18
-    {1440, 900, 60, false},   // bit 19
-    {1600, 900, 30, false},   // bit 20
-    {1600, 900, 60, false},   // bit 21
-    {1600, 1200, 30, false},  // bit 22
-    {1600, 1200, 60, false},  // bit 23
-    {1680, 1024, 30, false},  // bit 24
-    {1680, 1024, 60, false},  // bit 25
-    {1680, 1050, 30, false},  // bit 26
-    {1680, 1050, 60, false},  // bit 27
-    {1920, 1200, 30, false},  // bit 28
-};
+constexpr std::array<WfdVideoMode, 29> kVesaModes = {{
+    {.width = 800, .height = 600, .fps = 30, .interlaced = false},    // bit 0
+    {.width = 800, .height = 600, .fps = 60, .interlaced = false},    // bit 1
+    {.width = 1024, .height = 768, .fps = 30, .interlaced = false},   // bit 2
+    {.width = 1024, .height = 768, .fps = 60, .interlaced = false},   // bit 3
+    {.width = 1152, .height = 864, .fps = 30, .interlaced = false},   // bit 4
+    {.width = 1152, .height = 864, .fps = 60, .interlaced = false},   // bit 5
+    {.width = 1280, .height = 768, .fps = 30, .interlaced = false},   // bit 6
+    {.width = 1280, .height = 768, .fps = 60, .interlaced = false},   // bit 7
+    {.width = 1280, .height = 800, .fps = 30, .interlaced = false},   // bit 8
+    {.width = 1280, .height = 800, .fps = 60, .interlaced = false},   // bit 9
+    {.width = 1360, .height = 768, .fps = 30, .interlaced = false},   // bit 10
+    {.width = 1360, .height = 768, .fps = 60, .interlaced = false},   // bit 11
+    {.width = 1366, .height = 768, .fps = 30, .interlaced = false},   // bit 12
+    {.width = 1366, .height = 768, .fps = 60, .interlaced = false},   // bit 13
+    {.width = 1280, .height = 1024, .fps = 30, .interlaced = false},  // bit 14
+    {.width = 1280, .height = 1024, .fps = 60, .interlaced = false},  // bit 15
+    {.width = 1400, .height = 1050, .fps = 30, .interlaced = false},  // bit 16
+    {.width = 1400, .height = 1050, .fps = 60, .interlaced = false},  // bit 17
+    {.width = 1440, .height = 900, .fps = 30, .interlaced = false},   // bit 18
+    {.width = 1440, .height = 900, .fps = 60, .interlaced = false},   // bit 19
+    {.width = 1600, .height = 900, .fps = 30, .interlaced = false},   // bit 20
+    {.width = 1600, .height = 900, .fps = 60, .interlaced = false},   // bit 21
+    {.width = 1600, .height = 1200, .fps = 30, .interlaced = false},  // bit 22
+    {.width = 1600, .height = 1200, .fps = 60, .interlaced = false},  // bit 23
+    {.width = 1680, .height = 1024, .fps = 30, .interlaced = false},  // bit 24
+    {.width = 1680, .height = 1024, .fps = 60, .interlaced = false},  // bit 25
+    {.width = 1680, .height = 1050, .fps = 30, .interlaced = false},  // bit 26
+    {.width = 1680, .height = 1050, .fps = 60, .interlaced = false},  // bit 27
+    {.width = 1920, .height = 1200, .fps = 30, .interlaced = false},  // bit 28
+}};
 
 // Handheld (HH) Table 5-16 (bits 0..11).
-constexpr WfdVideoMode kHhModes[] = {
-    {800, 480, 30, false},  // bit 0
-    {800, 480, 60, false},  // bit 1
-    {854, 480, 30, false},  // bit 2
-    {854, 480, 60, false},  // bit 3
-    {864, 480, 30, false},  // bit 4
-    {864, 480, 60, false},  // bit 5
-    {640, 360, 30, false},  // bit 6
-    {640, 360, 60, false},  // bit 7
-    {960, 540, 30, false},  // bit 8
-    {960, 540, 60, false},  // bit 9
-    {848, 480, 30, false},  // bit 10
-    {848, 480, 60, false},  // bit 11
-};
+constexpr std::array<WfdVideoMode, 12> kHhModes = {{
+    {.width = 800, .height = 480, .fps = 30, .interlaced = false},  // bit 0
+    {.width = 800, .height = 480, .fps = 60, .interlaced = false},  // bit 1
+    {.width = 854, .height = 480, .fps = 30, .interlaced = false},  // bit 2
+    {.width = 854, .height = 480, .fps = 60, .interlaced = false},  // bit 3
+    {.width = 864, .height = 480, .fps = 30, .interlaced = false},  // bit 4
+    {.width = 864, .height = 480, .fps = 60, .interlaced = false},  // bit 5
+    {.width = 640, .height = 360, .fps = 30, .interlaced = false},  // bit 6
+    {.width = 640, .height = 360, .fps = 60, .interlaced = false},  // bit 7
+    {.width = 960, .height = 540, .fps = 30, .interlaced = false},  // bit 8
+    {.width = 960, .height = 540, .fps = 60, .interlaced = false},  // bit 9
+    {.width = 848, .height = 480, .fps = 30, .interlaced = false},  // bit 10
+    {.width = 848, .height = 480, .fps = 60, .interlaced = false},  // bit 11
+}};
 
 }  // namespace
 
@@ -146,11 +147,13 @@ WfdCapabilities WfdCapabilities::CreateDefaultSink(uint16_t rtp_port0,
   caps.h264_codecs.push_back(cbp);
 
   // LPCM (44.1/48 kHz 2ch) + AAC (48 kHz 2ch).
-  caps.audio_codecs.push_back(
-      {WfdAudioCodec::kLpcm,
-       wfd_audio_modes::kLpcm44_1kHz2Ch | wfd_audio_modes::kLpcm48kHz2Ch, 0});
-  caps.audio_codecs.push_back(
-      {WfdAudioCodec::kAac, wfd_audio_modes::kAac48kHz2Ch, 0});
+  caps.audio_codecs.push_back({.codec = WfdAudioCodec::kLpcm,
+                               .modes = wfd_audio_modes::kLpcm44_1kHz2Ch |
+                                        wfd_audio_modes::kLpcm48kHz2Ch,
+                               .latency = 0});
+  caps.audio_codecs.push_back({.codec = WfdAudioCodec::kAac,
+                               .modes = wfd_audio_modes::kAac48kHz2Ch,
+                               .latency = 0});
   return caps;
 }
 
@@ -239,21 +242,21 @@ WfdVideoMode DecodeWfdVideoMode(uint32_t cea_mask,
                                 uint32_t vesa_mask,
                                 uint32_t hh_mask) {
   if (cea_mask != 0) {
-    for (size_t i = 0; i < sizeof(kCeaModes) / sizeof(kCeaModes[0]); ++i) {
+    for (size_t i = 0; i < kCeaModes.size(); ++i) {
       if ((cea_mask & (1u << i)) != 0) {
         return kCeaModes[i];
       }
     }
   }
   if (vesa_mask != 0) {
-    for (size_t i = 0; i < sizeof(kVesaModes) / sizeof(kVesaModes[0]); ++i) {
+    for (size_t i = 0; i < kVesaModes.size(); ++i) {
       if ((vesa_mask & (1u << i)) != 0) {
         return kVesaModes[i];
       }
     }
   }
   if (hh_mask != 0) {
-    for (size_t i = 0; i < sizeof(kHhModes) / sizeof(kHhModes[0]); ++i) {
+    for (size_t i = 0; i < kHhModes.size(); ++i) {
       if ((hh_mask & (1u << i)) != 0) {
         return kHhModes[i];
       }

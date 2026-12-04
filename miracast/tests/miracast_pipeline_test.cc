@@ -63,14 +63,14 @@ std::vector<uint8_t> BuildRtpMp2tPacket(uint16_t seq,
 class RecordingPipelineListener final : public MiracastPipeline::Listener {
  public:
   void OnPacketLoss(uint32_t lost_packets) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     total_lost_ += lost_packets;
     loss_events_ += 1;
     cv_.notify_all();
   }
 
   void OnTsPacket(const uint8_t* /*ts_packet*/, size_t size) override {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::scoped_lock lock(mu_);
     if (size == 188) {
       ts_callbacks_ += 1;
     }

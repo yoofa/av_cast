@@ -45,10 +45,10 @@ class MiracastSink : private base::WifiP2pObserver,
                      private MiracastSession::Listener,
                      private MiracastPipeline::Listener {
  public:
-  explicit MiracastSink(const MiracastConfig& config = {});
+  explicit MiracastSink(MiracastConfig config = {});
 
   // Testing/dependency-injection constructor allowing custom WifiP2pManager.
-  MiracastSink(const MiracastConfig& config,
+  MiracastSink(MiracastConfig config,
                std::unique_ptr<base::WifiP2pManager> p2p_manager);
 
   ~MiracastSink() override;

@@ -126,7 +126,7 @@ class MiracastSession : public RtspTransport::Listener {
     virtual void OnSessionClosed() = 0;
   };
 
-  explicit MiracastSession(const MiracastSessionConfig& config = {});
+  explicit MiracastSession(MiracastSessionConfig config = {});
   ~MiracastSession() override;
 
   MiracastSession(const MiracastSession&) = delete;
