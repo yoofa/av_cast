@@ -8,6 +8,7 @@
 #ifndef AV_CAST_MIRACAST_MIRACAST_SINK_H_
 #define AV_CAST_MIRACAST_MIRACAST_SINK_H_
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -26,6 +27,8 @@
 
 namespace ave {
 namespace base {
+class TaskRunner;
+class TaskRunnerFactory;
 namespace net {
 class SocketThread;
 }  // namespace net
@@ -114,7 +117,7 @@ class MiracastSink : private base::WifiP2pObserver,
   base::WifiP2pLocalDevice GetLocalDevice() const;
 
  private:
-  // base::WifiP2pObserver (called on control_thread_).
+  // base::WifiP2pObserver (called on control_runner_).
   void OnPeersChanged(const std::vector<base::WifiP2pPeer>& peers) override;
   void OnConnectionRequested(
       const base::WifiP2pConnectionRequest& request) override;
@@ -123,7 +126,7 @@ class MiracastSink : private base::WifiP2pObserver,
   void OnDisconnected() override;
   void OnError(status_t error) override;
 
-  // MiracastSession::Listener (called on control_thread_).
+  // MiracastSession::Listener (called on control_runner_).
   void OnSessionStateChanged(MiracastSessionState state) override;
   void OnParametersNegotiated(const WfdSessionParameters& params) override;
   void OnTransportNegotiated(const WfdTransportInfo& transport) override;
@@ -131,7 +134,7 @@ class MiracastSink : private base::WifiP2pObserver,
   void OnSessionError(status_t error, const std::string& detail) override;
   void OnSessionClosed() override;
 
-  // MiracastPipeline::Listener (called on media_thread_).
+  // MiracastPipeline::Listener (called on MiracastPipeline's demux_runner_).
   void OnPacketLoss(uint32_t lost_packets) override;
   void OnTsPacket(const uint8_t* ts_packet, size_t size) override;
   void OnVideoFormatChanged(
@@ -151,11 +154,17 @@ class MiracastSink : private base::WifiP2pObserver,
   uint16_t ResolvePeerRtspPortOnThread(const std::string& peer_device_address);
   void TransitionStateOnThread(MiracastSinkState new_state);
   void NotifyErrorOnThread(status_t error, const std::string& detail);
+  void EnsureThreadsInitialized();
+  void ReleaseThreads();
   void RunOnControlThreadSync(std::function<void()> task);
 
   MiracastConfig config_;
-  std::unique_ptr<base::net::SocketThread> control_thread_;
-  std::unique_ptr<base::net::SocketThread> media_thread_;
+  std::unique_ptr<base::net::SocketThread> owned_io_thread_;
+  base::net::SocketThread* io_thread_ = nullptr;
+  std::unique_ptr<base::TaskRunnerFactory> owned_task_runner_factory_;
+  base::TaskRunnerFactory* task_runner_factory_ = nullptr;
+  std::unique_ptr<base::TaskRunner> control_runner_;
+  std::shared_ptr<std::atomic<bool>> alive_;
 
   std::unique_ptr<base::WifiP2pManager> injected_p2p_manager_;
   std::unique_ptr<base::WifiP2pManager> p2p_manager_;

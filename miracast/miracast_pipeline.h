@@ -8,6 +8,7 @@
 #ifndef AV_CAST_MIRACAST_MIRACAST_PIPELINE_H_
 #define AV_CAST_MIRACAST_MIRACAST_PIPELINE_H_
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -22,6 +23,8 @@
 
 namespace ave {
 namespace base {
+class TaskRunner;
+class TaskRunnerFactory;
 namespace net {
 class AsyncPacketSocket;
 class AsyncUDPSocket;
@@ -66,8 +69,13 @@ struct MiracastPipelineConfig {
   uint16_t rtp_port = 19000;
   // UDP SO_RCVBUF size in bytes (helps absorb 1080p60 bursts).
   int udp_recv_buffer_bytes = 2 * 1024 * 1024;
-  // Optional external SocketThread for UDP reception + MPEG-2 TS demux.
-  base::net::SocketThread* media_thread = nullptr;
+  // Optional shared network Reactor thread used strictly for non-blocking UDP
+  // socket I/O. When null, MiracastPipeline creates and owns a SocketThread.
+  base::net::SocketThread* io_thread = nullptr;
+
+  // Optional TaskRunnerFactory used to create demux/decode/playback
+  // TaskRunners. When null, the default factory is used.
+  base::TaskRunnerFactory* task_runner_factory = nullptr;
 
   // Optional injected media decoding & playback components (all from media/).
   // When codec_factory is null, the pipeline operates in demux-only mode.
@@ -117,7 +125,7 @@ class MiracastPipeline : public sigslot::has_slots<> {
   MiracastPipeline(const MiracastPipeline&) = delete;
   MiracastPipeline& operator=(const MiracastPipeline&) = delete;
 
-  // Registers or clears the listener synchronously on media_thread_.
+  // Registers or clears the listener synchronously on demux_runner_.
   void SetListener(Listener* listener);
 
   // Updates the video render sink (e.g. Android Surface lifecycle changes).
@@ -160,19 +168,26 @@ class MiracastPipeline : public sigslot::has_slots<> {
   status_t ProcessDatagramOnThread(const uint8_t* data, size_t size);
   void FeedTsPayloadOnThread(const uint8_t* payload, size_t size);
   void DrainDemuxedFramesOnThread();
-  void RunOnMediaThreadSync(std::function<void()> task);
+  void RunOnIoThreadSync(std::function<void()> task);
+  void RunOnDemuxRunnerSync(std::function<void()> task);
 
   MiracastPipelineConfig config_;
-  std::unique_ptr<base::net::SocketThread> owned_thread_;
-  base::net::SocketThread* media_thread_ = nullptr;
+  std::unique_ptr<base::net::SocketThread> owned_io_thread_;
+  base::net::SocketThread* io_thread_ = nullptr;
+  std::unique_ptr<base::TaskRunnerFactory> owned_task_runner_factory_;
+  base::TaskRunnerFactory* task_runner_factory_ = nullptr;
+  std::unique_ptr<base::TaskRunner> demux_runner_;
+  std::shared_ptr<std::atomic<bool>> alive_;
 
   mutable std::mutex stats_mutex_;
   MiracastMediaStats stats_;
   bool running_ = false;
 
-  // Media-thread-only state.
-  Listener* listener_ = nullptr;
+  // io_thread_-only state.
   std::unique_ptr<base::net::AsyncUDPSocket> udp_socket_;
+
+  // demux_runner_-only state.
+  Listener* listener_ = nullptr;
   std::unique_ptr<media::mpeg2ts::TSParser> ts_parser_;
   std::unique_ptr<VideoDecoderPlayer> video_player_;
   std::unique_ptr<AudioDecoderPlayer> audio_player_;

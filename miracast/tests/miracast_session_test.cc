@@ -27,6 +27,7 @@
 #include "av_cast/miracast/rtsp_message.h"
 #include "base/net/socket_thread.h"
 #include "base/net/wifi_p2p/wifi_p2p_manager.h"
+#include "base/task_util/task_runner.h"
 
 namespace ave {
 namespace cast {
@@ -38,9 +39,9 @@ namespace {
 // fragmented).
 class FakeRtspTransport final : public RtspTransport {
  public:
-  explicit FakeRtspTransport(base::net::SocketThread* thread,
+  explicit FakeRtspTransport(base::TaskRunner* callback_runner,
                              bool fail_connect = false)
-      : thread_(thread), fail_connect_(fail_connect) {}
+      : callback_runner_(callback_runner), fail_connect_(fail_connect) {}
 
   void SetListener(Listener* listener) override { listener_ = listener; }
 
@@ -52,14 +53,14 @@ class FakeRtspTransport final : public RtspTransport {
       ++connect_calls_;
     }
     if (fail_connect_) {
-      thread_->PostTask([this]() {
+      callback_runner_->PostTask([this]() {
         if (listener_) {
           listener_->OnClosed(FAILED_TRANSACTION);
         }
       });
       return OK;
     }
-    thread_->PostTask([this]() {
+    callback_runner_->PostTask([this]() {
       if (listener_) {
         listener_->OnConnected();
       }
@@ -86,7 +87,7 @@ class FakeRtspTransport final : public RtspTransport {
 
   // Test helpers (callable from test thread).
   void InjectFromSource(const std::string& raw, bool byte_by_byte = false) {
-    thread_->Invoke([this, raw, byte_by_byte]() {
+    callback_runner_->PostTaskAndWait([this, raw, byte_by_byte]() {
       if (!listener_) {
         return;
       }
@@ -119,7 +120,7 @@ class FakeRtspTransport final : public RtspTransport {
   }
 
  private:
-  base::net::SocketThread* thread_ = nullptr;
+  base::TaskRunner* callback_runner_ = nullptr;
   bool fail_connect_ = false;
   Listener* listener_ = nullptr;
 
@@ -214,16 +215,13 @@ class RecordingSessionListener final : public MiracastSession::Listener {
 };
 
 TEST(MiracastSessionTest, FullWfdNegotiationKeepAliveIdrAndTeardown) {
-  base::net::SocketThread thread;
-  thread.Start();
-
   FakeRtspTransport* raw_transport = nullptr;
   MiracastSessionConfig cfg;
-  cfg.event_thread = &thread;
   cfg.capabilities = WfdCapabilities::CreateDefaultSink(19123, 0);
   cfg.min_idr_interval_ms = 200;
-  cfg.transport_factory = [&](base::net::SocketThread* t) {
-    auto ptr = std::make_unique<FakeRtspTransport>(t);
+  cfg.transport_factory = [&](base::net::SocketThread* /*io*/,
+                              base::TaskRunner* cb_runner) {
+    auto ptr = std::make_unique<FakeRtspTransport>(cb_runner);
     raw_transport = ptr.get();
     return ptr;
   };
@@ -391,21 +389,18 @@ TEST(MiracastSessionTest, FullWfdNegotiationKeepAliveIdrAndTeardown) {
   EXPECT_EQ(session.GetState(), MiracastSessionState::kStopped);
 
   session.Stop();
-  thread.Stop();
 }
 
 TEST(MiracastSessionTest, ConnectRetrySucceedsOnSecondAttempt) {
-  base::net::SocketThread thread;
-  thread.Start();
-
   std::atomic<int> attempts{0};
   MiracastSessionConfig cfg;
-  cfg.event_thread = &thread;
   cfg.connect_retry_interval_ms = 20;
   cfg.connect_max_retries = 3;
-  cfg.transport_factory = [&](base::net::SocketThread* t) {
+  cfg.transport_factory = [&](base::net::SocketThread* /*io*/,
+                              base::TaskRunner* cb_runner) {
     int n = ++attempts;
-    return std::make_unique<FakeRtspTransport>(t, /*fail_connect=*/(n == 1));
+    return std::make_unique<FakeRtspTransport>(cb_runner,
+                                               /*fail_connect=*/(n == 1));
   };
 
   MiracastSession session(cfg);
@@ -417,20 +412,16 @@ TEST(MiracastSessionTest, ConnectRetrySucceedsOnSecondAttempt) {
   EXPECT_EQ(attempts.load(), 2);
 
   session.Stop();
-  thread.Stop();
 }
 
 TEST(MiracastSessionTest, KeepAliveTimeoutTriggersError) {
-  base::net::SocketThread thread;
-  thread.Start();
-
   FakeRtspTransport* raw_transport = nullptr;
   MiracastSessionConfig cfg;
-  cfg.event_thread = &thread;
   cfg.keepalive_timeout_ms = 80;
   cfg.watchdog_interval_ms = 25;
-  cfg.transport_factory = [&](base::net::SocketThread* t) {
-    auto ptr = std::make_unique<FakeRtspTransport>(t);
+  cfg.transport_factory = [&](base::net::SocketThread* /*io*/,
+                              base::TaskRunner* cb_runner) {
+    auto ptr = std::make_unique<FakeRtspTransport>(cb_runner);
     raw_transport = ptr.get();
     return ptr;
   };
@@ -467,7 +458,6 @@ TEST(MiracastSessionTest, KeepAliveTimeoutTriggersError) {
   EXPECT_EQ(session.GetState(), MiracastSessionState::kError);
 
   session.Stop();
-  thread.Stop();
 }
 
 // Fake WifiP2pManager to verify MiracastSink end-to-end orchestration.
@@ -593,8 +583,9 @@ TEST(MiracastSinkTest, PublishesWfdIeDiscoversSourceAndNegotiatesSession) {
   MiracastConfig cfg;
   cfg.device_name = "Test Miracast Sink";
   cfg.rtp_port = 0;  // Ephemeral UDP port so test never conflicts.
-  cfg.session_config.transport_factory = [&](base::net::SocketThread* t) {
-    auto ptr = std::make_unique<FakeRtspTransport>(t);
+  cfg.session_config.transport_factory = [&](base::net::SocketThread* /*io*/,
+                                             base::TaskRunner* cb_runner) {
+    auto ptr = std::make_unique<FakeRtspTransport>(cb_runner);
     {
       std::scoped_lock lock(rtsp_mu);
       rtsp_ptr = ptr.get();
@@ -869,6 +860,72 @@ TEST(MiracastSessionTest, RealLoopbackTcpEndToEndNegotiation) {
   server_thread.join();
   EXPECT_TRUE(server_ok.load());
   session.Stop();
+}
+
+TEST(MiracastSinkTest, SharesExternalIoThreadWithoutStoppingIt) {
+  base::net::SocketThread shared_io_thread;
+  shared_io_thread.Start();
+
+  auto fake_p2p = std::make_unique<FakeWifiP2pManager>();
+  FakeWifiP2pManager* p2p_ptr = fake_p2p.get();
+
+  std::atomic<bool> saw_shared_io_thread{false};
+  std::atomic<bool> callback_off_io_thread{false};
+
+  MiracastConfig cfg;
+  cfg.device_name = "Shared IO Sink";
+  cfg.rtp_port = 0;
+  cfg.io_thread = &shared_io_thread;
+  cfg.session_config.transport_factory = [&](base::net::SocketThread* io,
+                                             base::TaskRunner* cb_runner) {
+    saw_shared_io_thread.store(io == &shared_io_thread);
+    return std::make_unique<FakeRtspTransport>(cb_runner);
+  };
+
+  class IoThreadCheckObserver final : public MiracastObserver {
+   public:
+    IoThreadCheckObserver(base::net::SocketThread* io,
+                          std::atomic<bool>* off_io)
+        : io_(io), off_io_(off_io) {}
+    void OnStateChanged(MiracastSinkState state) override {
+      if (state == MiracastSinkState::kRtspNegotiating) {
+        off_io_->store(!io_->IsCurrent());
+      }
+    }
+    void OnError(status_t /*error*/, const std::string& /*detail*/) override {}
+
+   private:
+    base::net::SocketThread* io_;
+    std::atomic<bool>* off_io_;
+  };
+
+  MiracastSink sink(cfg, std::move(fake_p2p));
+  IoThreadCheckObserver obs(&shared_io_thread, &callback_off_io_thread);
+  sink.SetObserver(&obs);
+
+  ASSERT_EQ(sink.Initialize(), OK);
+  ASSERT_EQ(sink.Start(), OK);
+
+  base::WifiP2pConnection conn;
+  conn.local_ip = "192.168.49.2";
+  conn.peer_ip = "192.168.49.1";
+  ASSERT_NE(p2p_ptr->observer(), nullptr);
+  p2p_ptr->observer()->OnConnectionReady(conn);
+
+  for (int i = 0; i < 100 && !saw_shared_io_thread.load(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_TRUE(saw_shared_io_thread.load());
+  EXPECT_TRUE(callback_off_io_thread.load());
+
+  sink.Shutdown();
+
+  // The externally owned shared_io_thread must still be running after Shutdown.
+  std::atomic<bool> io_still_alive{false};
+  shared_io_thread.Invoke([&]() { io_still_alive.store(true); });
+  EXPECT_TRUE(io_still_alive.load());
+
+  shared_io_thread.Stop();
 }
 
 }  // namespace

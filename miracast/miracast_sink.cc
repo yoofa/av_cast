@@ -11,6 +11,8 @@
 
 #include "base/logging.h"
 #include "base/net/socket_thread.h"
+#include "base/task_util/default_task_runner_factory.h"
+#include "base/task_util/task_runner.h"
 
 namespace ave {
 namespace cast {
@@ -22,6 +24,7 @@ MiracastSink::MiracastSink(MiracastConfig config)
 MiracastSink::MiracastSink(MiracastConfig config,
                            std::unique_ptr<base::WifiP2pManager> p2p_manager)
     : config_(std::move(config)),
+      alive_(std::make_shared<std::atomic<bool>>(false)),
       injected_p2p_manager_(std::move(p2p_manager)),
       freerun_snapshot_(config_.freerun) {}
 
@@ -29,15 +32,53 @@ MiracastSink::~MiracastSink() {
   Shutdown();
 }
 
+void MiracastSink::EnsureThreadsInitialized() {
+  if (!io_thread_) {
+    if (config_.io_thread) {
+      io_thread_ = config_.io_thread;
+    } else {
+      owned_io_thread_ = std::make_unique<base::net::SocketThread>();
+      owned_io_thread_->Start();
+      io_thread_ = owned_io_thread_.get();
+    }
+  }
+  if (!task_runner_factory_) {
+    if (config_.task_runner_factory) {
+      task_runner_factory_ = config_.task_runner_factory;
+    } else {
+      owned_task_runner_factory_ = base::CreateDefaultTaskRunnerFactory();
+      task_runner_factory_ = owned_task_runner_factory_.get();
+    }
+  }
+  if (!control_runner_) {
+    control_runner_ = std::make_unique<base::TaskRunner>(
+        task_runner_factory_->CreateTaskRunner(
+            "miracast_ctrl", base::TaskRunnerFactory::Priority::NORMAL));
+  }
+  alive_->store(true);
+}
+
+void MiracastSink::ReleaseThreads() {
+  alive_->store(false);
+  control_runner_.reset();
+  if (owned_io_thread_) {
+    owned_io_thread_->Stop();
+    owned_io_thread_.reset();
+  }
+  io_thread_ = nullptr;
+  owned_task_runner_factory_.reset();
+  task_runner_factory_ = nullptr;
+}
+
 void MiracastSink::RunOnControlThreadSync(std::function<void()> task) {
-  if (!control_thread_) {
+  if (!control_runner_) {
     task();
     return;
   }
-  if (control_thread_->IsCurrent()) {
+  if (control_runner_->IsCurrent()) {
     task();
   } else {
-    control_thread_->Invoke(std::move(task));
+    control_runner_->PostTaskAndWait(std::move(task));
   }
 }
 
@@ -46,10 +87,7 @@ status_t MiracastSink::Initialize() {
     return OK;
   }
 
-  control_thread_ = std::make_unique<base::net::SocketThread>();
-  control_thread_->Start();
-  media_thread_ = std::make_unique<base::net::SocketThread>();
-  media_thread_->Start();
+  EnsureThreadsInitialized();
 
   status_t err = OK;
   RunOnControlThreadSync([this, &err]() {
@@ -57,7 +95,8 @@ status_t MiracastSink::Initialize() {
       p2p_manager_ = std::move(injected_p2p_manager_);
     } else {
       base::WifiP2pConfig p2p_cfg = config_.p2p_config;
-      p2p_cfg.event_thread = control_thread_.get();
+      p2p_cfg.event_thread = io_thread_;
+      p2p_cfg.callback_runner = control_runner_.get();
       p2p_manager_ = base::WifiP2pManager::Create(p2p_cfg);
     }
 
@@ -97,20 +136,13 @@ status_t MiracastSink::Initialize() {
   });
 
   if (err != OK) {
-    if (media_thread_) {
-      media_thread_->Stop();
-      media_thread_.reset();
-    }
-    if (control_thread_) {
-      control_thread_->Stop();
-      control_thread_.reset();
-    }
+    ReleaseThreads();
   }
   return err;
 }
 
 void MiracastSink::Shutdown() {
-  if (!control_thread_) {
+  if (!control_runner_) {
     return;
   }
 
@@ -146,18 +178,11 @@ void MiracastSink::Shutdown() {
     media_sink_ = nullptr;
   }
 
-  if (media_thread_) {
-    media_thread_->Stop();
-    media_thread_.reset();
-  }
-  if (control_thread_) {
-    control_thread_->Stop();
-    control_thread_.reset();
-  }
+  ReleaseThreads();
 }
 
 status_t MiracastSink::Start() {
-  if (!initialized_ || !control_thread_) {
+  if (!initialized_ || !control_runner_) {
     return NO_INIT;
   }
   status_t err = OK;
@@ -200,7 +225,7 @@ status_t MiracastSink::Start() {
 }
 
 status_t MiracastSink::Stop() {
-  if (!initialized_ || !control_thread_) {
+  if (!initialized_ || !control_runner_) {
     return NO_INIT;
   }
   status_t err = OK;
@@ -227,7 +252,7 @@ status_t MiracastSink::Stop() {
 }
 
 status_t MiracastSink::Connect(const std::string& peer_address) {
-  if (!initialized_ || !control_thread_) {
+  if (!initialized_ || !control_runner_) {
     return NO_INIT;
   }
   if (peer_address.empty()) {
@@ -252,7 +277,7 @@ status_t MiracastSink::Connect(const std::string& peer_address) {
 
 status_t MiracastSink::AcceptConnection(const std::string& peer_address,
                                         const std::string& pin) {
-  if (!initialized_ || !control_thread_) {
+  if (!initialized_ || !control_runner_) {
     return NO_INIT;
   }
   status_t err = OK;
@@ -270,7 +295,7 @@ status_t MiracastSink::AcceptConnection(const std::string& peer_address,
 }
 
 status_t MiracastSink::Disconnect() {
-  if (!initialized_ || !control_thread_) {
+  if (!initialized_ || !control_runner_) {
     return NO_INIT;
   }
   status_t err = OK;
@@ -299,11 +324,8 @@ status_t MiracastSink::StartSessionDirect(const std::string& peer_ip,
   if (peer_ip.empty() || rtsp_port == 0) {
     return BAD_VALUE;
   }
-  if (!control_thread_) {
-    control_thread_ = std::make_unique<base::net::SocketThread>();
-    control_thread_->Start();
-    media_thread_ = std::make_unique<base::net::SocketThread>();
-    media_thread_->Start();
+  if (!control_runner_) {
+    EnsureThreadsInitialized();
     initialized_ = true;
   }
   status_t err = OK;
@@ -314,7 +336,7 @@ status_t MiracastSink::StartSessionDirect(const std::string& peer_ip,
 }
 
 status_t MiracastSink::RequestIdr() {
-  if (!initialized_ || !control_thread_) {
+  if (!initialized_ || !control_runner_) {
     return NO_INIT;
   }
   status_t err = INVALID_OPERATION;
@@ -327,7 +349,7 @@ status_t MiracastSink::RequestIdr() {
 }
 
 status_t MiracastSink::Pause() {
-  if (!initialized_ || !control_thread_) {
+  if (!initialized_ || !control_runner_) {
     return NO_INIT;
   }
   status_t err = INVALID_OPERATION;
@@ -340,7 +362,7 @@ status_t MiracastSink::Pause() {
 }
 
 status_t MiracastSink::Resume() {
-  if (!initialized_ || !control_thread_) {
+  if (!initialized_ || !control_runner_) {
     return NO_INIT;
   }
   status_t err = INVALID_OPERATION;
@@ -357,15 +379,8 @@ void MiracastSink::SetObserver(MiracastObserver* observer) {
 }
 
 void MiracastSink::SetMediaSink(MiracastPipeline::Listener* sink) {
-  if (media_thread_ && !media_thread_->IsCurrent()) {
-    media_thread_->Invoke([this, sink]() {
-      std::scoped_lock lock(media_sink_mutex_);
-      media_sink_ = sink;
-    });
-  } else {
-    std::scoped_lock lock(media_sink_mutex_);
-    media_sink_ = sink;
-  }
+  std::scoped_lock lock(media_sink_mutex_);
+  media_sink_ = sink;
 }
 
 void MiracastSink::SetCodecFactory(
@@ -626,11 +641,16 @@ void MiracastSink::OnSessionClosed() {
   }
 }
 
-// --- MiracastPipeline::Listener (media_thread_) ---
+// --- MiracastPipeline::Listener (demux_runner_) ---
 
 void MiracastSink::OnPacketLoss(uint32_t lost_packets) {
-  if (config_.auto_request_idr_on_packet_loss && control_thread_) {
-    control_thread_->PostTask([this]() {
+  if (config_.auto_request_idr_on_packet_loss && control_runner_ &&
+      alive_->load()) {
+    auto alive = alive_;
+    control_runner_->PostTask([this, alive]() {
+      if (!alive->load()) {
+        return;
+      }
       if (session_) {
         session_->RequestIdr();
       }
@@ -682,8 +702,12 @@ void MiracastSink::OnAudioFrame(
 }
 
 void MiracastSink::OnPipelineError(status_t error) {
-  if (control_thread_) {
-    control_thread_->PostTask([this, error]() {
+  if (control_runner_ && alive_->load()) {
+    auto alive = alive_;
+    control_runner_->PostTask([this, alive, error]() {
+      if (!alive->load()) {
+        return;
+      }
       NotifyErrorOnThread(error, "Media pipeline error");
     });
   }
@@ -743,7 +767,8 @@ status_t MiracastSink::StartSessionAndPipelineOnThread(
   //    report in M3 wfd_client_rtp_ports and M6 SETUP Transport.
   MiracastPipelineConfig pipe_cfg = config_.pipeline_config;
   pipe_cfg.rtp_port = config_.rtp_port;
-  pipe_cfg.media_thread = media_thread_.get();
+  pipe_cfg.io_thread = io_thread_;
+  pipe_cfg.task_runner_factory = task_runner_factory_;
   if (config_.codec_factory) {
     pipe_cfg.codec_factory = config_.codec_factory;
   }
@@ -766,11 +791,14 @@ status_t MiracastSink::StartSessionAndPipelineOnThread(
 
   const uint16_t bound_rtp_port = pipeline_->local_rtp_port();
 
-  // 2. Create and start RTSP MiracastSession on control_thread_.
+  // 2. Create and start RTSP MiracastSession (socket I/O on io_thread_,
+  //    RTSP state machine and callbacks on control_runner_).
   MiracastSessionConfig sess_cfg = config_.session_config;
   sess_cfg.capabilities = config_.capabilities;
   sess_cfg.capabilities.rtp_port0 = bound_rtp_port;
-  sess_cfg.event_thread = control_thread_.get();
+  sess_cfg.io_thread = io_thread_;
+  sess_cfg.control_runner = control_runner_.get();
+  sess_cfg.task_runner_factory = task_runner_factory_;
 
   session_ = std::make_unique<MiracastSession>(sess_cfg);
   session_->SetListener(this);

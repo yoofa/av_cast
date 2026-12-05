@@ -308,10 +308,16 @@ bool IsVideoKeyFrame(const uint8_t* data,
   return false;
 }
 
-std::unique_ptr<base::TaskRunner> CreateWorkerRunner(const char* name) {
-  auto factory = base::CreateDefaultTaskRunnerFactory();
-  return std::make_unique<base::TaskRunner>(
-      factory->CreateTaskRunner(name, base::TaskRunnerFactory::Priority::HIGH));
+std::unique_ptr<base::TaskRunner> CreateWorkerRunner(
+    base::TaskRunnerFactory* factory,
+    const char* name) {
+  if (factory) {
+    return std::make_unique<base::TaskRunner>(factory->CreateTaskRunner(
+        name, base::TaskRunnerFactory::Priority::HIGH));
+  }
+  auto default_factory = base::CreateDefaultTaskRunnerFactory();
+  return std::make_unique<base::TaskRunner>(default_factory->CreateTaskRunner(
+      name, base::TaskRunnerFactory::Priority::HIGH));
 }
 
 }  // namespace
@@ -321,7 +327,8 @@ std::unique_ptr<base::TaskRunner> CreateWorkerRunner(const char* name) {
 // =============================================================================
 class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
  public:
-  VideoDecoderPlayer(std::shared_ptr<media::CodecFactory> codec_factory,
+  VideoDecoderPlayer(base::TaskRunnerFactory* task_runner_factory,
+                     std::shared_ptr<media::CodecFactory> codec_factory,
                      std::shared_ptr<media::VideoRender> video_render,
                      bool freerun,
                      std::function<void()> on_decoded,
@@ -331,7 +338,7 @@ class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
         freerun_(freerun),
         on_decoded_(std::move(on_decoded)),
         on_rendered_(std::move(on_rendered)),
-        runner_(CreateWorkerRunner("miracast_vdec")) {}
+        runner_(CreateWorkerRunner(task_runner_factory, "miracast_vdec")) {}
 
   ~VideoDecoderPlayer() override { Stop(); }
 
@@ -721,7 +728,8 @@ class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
 // =============================================================================
 class MiracastPipeline::AudioDecoderPlayer final : public media::CodecCallback {
  public:
-  AudioDecoderPlayer(std::shared_ptr<media::CodecFactory> codec_factory,
+  AudioDecoderPlayer(base::TaskRunnerFactory* task_runner_factory,
+                     std::shared_ptr<media::CodecFactory> codec_factory,
                      std::shared_ptr<media::AudioDevice> audio_device,
                      bool freerun,
                      std::function<void()> on_decoded,
@@ -731,8 +739,8 @@ class MiracastPipeline::AudioDecoderPlayer final : public media::CodecCallback {
         freerun_(freerun),
         on_decoded_(std::move(on_decoded)),
         on_played_(std::move(on_played)),
-        dec_runner_(CreateWorkerRunner("miracast_adec")),
-        out_runner_(CreateWorkerRunner("miracast_aout")) {}
+        dec_runner_(CreateWorkerRunner(task_runner_factory, "miracast_adec")),
+        out_runner_(CreateWorkerRunner(task_runner_factory, "miracast_aout")) {}
 
   ~AudioDecoderPlayer() override { Stop(); }
 
@@ -1212,42 +1220,65 @@ class MiracastPipeline::AudioDecoderPlayer final : public media::CodecCallback {
 // =============================================================================
 
 MiracastPipeline::MiracastPipeline(MiracastPipelineConfig config)
-    : config_(std::move(config)) {
-  if (config_.media_thread) {
-    media_thread_ = config_.media_thread;
+    : config_(std::move(config)),
+      alive_(std::make_shared<std::atomic<bool>>(true)) {
+  if (config_.io_thread) {
+    io_thread_ = config_.io_thread;
   } else {
-    owned_thread_ = std::make_unique<base::net::SocketThread>();
-    owned_thread_->Start();
-    media_thread_ = owned_thread_.get();
+    owned_io_thread_ = std::make_unique<base::net::SocketThread>();
+    owned_io_thread_->Start();
+    io_thread_ = owned_io_thread_.get();
   }
+
+  if (config_.task_runner_factory) {
+    task_runner_factory_ = config_.task_runner_factory;
+  } else {
+    owned_task_runner_factory_ = base::CreateDefaultTaskRunnerFactory();
+    task_runner_factory_ = owned_task_runner_factory_.get();
+  }
+  demux_runner_ = CreateWorkerRunner(task_runner_factory_, "miracast_demux");
 }
 
 MiracastPipeline::~MiracastPipeline() {
   Stop();
-  if (owned_thread_) {
-    owned_thread_->Stop();
-    owned_thread_.reset();
+  alive_->store(false);
+  demux_runner_.reset();
+  if (owned_io_thread_) {
+    owned_io_thread_->Stop();
+    owned_io_thread_.reset();
+  }
+  io_thread_ = nullptr;
+}
+
+void MiracastPipeline::RunOnIoThreadSync(std::function<void()> task) {
+  if (!io_thread_) {
+    return;
+  }
+  if (io_thread_->IsCurrent()) {
+    task();
+  } else {
+    io_thread_->Invoke(std::move(task));
   }
 }
 
-void MiracastPipeline::RunOnMediaThreadSync(std::function<void()> task) {
-  if (!media_thread_) {
+void MiracastPipeline::RunOnDemuxRunnerSync(std::function<void()> task) {
+  if (!demux_runner_) {
     return;
   }
-  if (media_thread_->IsCurrent()) {
+  if (demux_runner_->IsCurrent()) {
     task();
   } else {
-    media_thread_->Invoke(std::move(task));
+    demux_runner_->PostTaskAndWait(std::move(task));
   }
 }
 
 void MiracastPipeline::SetListener(Listener* listener) {
-  RunOnMediaThreadSync([this, listener]() { listener_ = listener; });
+  RunOnDemuxRunnerSync([this, listener]() { listener_ = listener; });
 }
 
 void MiracastPipeline::SetVideoRender(
     std::shared_ptr<media::VideoRender> video_render) {
-  RunOnMediaThreadSync([this, render = std::move(video_render)]() mutable {
+  RunOnDemuxRunnerSync([this, render = std::move(video_render)]() mutable {
     config_.video_render = render;
     if (video_player_) {
       video_player_->SetVideoRender(std::move(render));
@@ -1256,7 +1287,7 @@ void MiracastPipeline::SetVideoRender(
 }
 
 void MiracastPipeline::SetFreerun(bool freerun) {
-  RunOnMediaThreadSync([this, freerun]() {
+  RunOnDemuxRunnerSync([this, freerun]() {
     {
       std::scoped_lock lock(stats_mutex_);
       config_.freerun = freerun;
@@ -1278,7 +1309,8 @@ bool MiracastPipeline::freerun() const {
 void MiracastPipeline::EnsurePlayersCreatedOnThread() {
   if (!video_player_ && config_.codec_factory) {
     video_player_ = std::make_unique<VideoDecoderPlayer>(
-        config_.codec_factory, config_.video_render, config_.freerun,
+        task_runner_factory_, config_.codec_factory, config_.video_render,
+        config_.freerun,
         [this]() {
           std::scoped_lock lock(stats_mutex_);
           stats_.video_frames_decoded += 1;
@@ -1290,7 +1322,8 @@ void MiracastPipeline::EnsurePlayersCreatedOnThread() {
   }
   if (!audio_player_ && (config_.codec_factory || config_.audio_device)) {
     audio_player_ = std::make_unique<AudioDecoderPlayer>(
-        config_.codec_factory, config_.audio_device, config_.freerun,
+        task_runner_factory_, config_.codec_factory, config_.audio_device,
+        config_.freerun,
         [this]() {
           std::scoped_lock lock(stats_mutex_);
           stats_.audio_frames_decoded += 1;
@@ -1314,19 +1347,40 @@ void MiracastPipeline::StopPlayersOnThread() {
 }
 
 status_t MiracastPipeline::Start() {
-  if (!media_thread_) {
+  if (!io_thread_ || !demux_runner_) {
     return NO_INIT;
   }
 
+  bool already_running = false;
+  RunOnIoThreadSync([this, &already_running]() {
+    already_running = (udp_socket_ != nullptr);
+  });
+  if (already_running) {
+    return OK;
+  }
+
+  // Initialize demuxer and players on demux_runner_ before binding the UDP
+  // socket so the first datagram delivered from io_thread_ finds them ready.
+  RunOnDemuxRunnerSync([this]() {
+    ts_parser_ = std::make_unique<media::mpeg2ts::TSParser>();
+    EnsurePlayersCreatedOnThread();
+    has_last_seq_ = false;
+    last_seq_ = 0;
+    video_format_reported_ = false;
+    audio_format_reported_ = false;
+  });
+
   status_t result = OK;
-  RunOnMediaThreadSync([this, &result]() {
+  uint16_t bound_port = 0;
+  RunOnIoThreadSync([this, &result, &bound_port]() {
     if (udp_socket_) {
+      bound_port = udp_socket_->GetLocalAddress().port();
       result = OK;
       return;
     }
 
     base::net::Socket* raw_socket =
-        media_thread_->socket_server()->CreateSocket(AF_INET, SOCK_DGRAM);
+        io_thread_->socket_server()->CreateSocket(AF_INET, SOCK_DGRAM);
     if (!raw_socket) {
       AVE_LOG(LS_ERROR) << "MiracastPipeline: failed to create UDP socket";
       result = UNKNOWN_ERROR;
@@ -1349,42 +1403,47 @@ status_t MiracastPipeline::Start() {
 
     udp_socket_->SignalReadPacket.connect(this, &MiracastPipeline::OnUdpRead);
     udp_socket_->SignalClose.connect(this, &MiracastPipeline::OnUdpClose);
-
-    ts_parser_ = std::make_unique<media::mpeg2ts::TSParser>();
-    EnsurePlayersCreatedOnThread();
-    has_last_seq_ = false;
-    last_seq_ = 0;
-    video_format_reported_ = false;
-    audio_format_reported_ = false;
-
-    const uint16_t bound_port = udp_socket_->GetLocalAddress().port();
-    {
-      std::scoped_lock lock(stats_mutex_);
-      stats_ = {};
-      stats_.local_rtp_port = bound_port;
-      running_ = true;
-    }
-
-    AVE_LOG(LS_INFO) << "MiracastPipeline: listening for RTP/MP2T on UDP port "
-                     << bound_port
-                     << " decode=" << (config_.codec_factory ? "on" : "off")
-                     << " freerun=" << (config_.freerun ? "true" : "false");
+    bound_port = udp_socket_->GetLocalAddress().port();
     result = OK;
   });
-  return result;
+
+  if (result != OK) {
+    RunOnDemuxRunnerSync([this]() {
+      StopPlayersOnThread();
+      ts_parser_.reset();
+    });
+    return result;
+  }
+
+  {
+    std::scoped_lock lock(stats_mutex_);
+    stats_ = {};
+    stats_.local_rtp_port = bound_port;
+    running_ = true;
+  }
+
+  AVE_LOG(LS_INFO) << "MiracastPipeline: listening for RTP/MP2T on UDP port "
+                   << bound_port
+                   << " decode=" << (config_.codec_factory ? "on" : "off")
+                   << " freerun=" << (config_.freerun ? "true" : "false");
+  return OK;
 }
 
 void MiracastPipeline::Stop() {
-  if (!media_thread_) {
-    return;
-  }
-  RunOnMediaThreadSync([this]() {
+  // 1. Detach and close the UDP socket synchronously on io_thread_ first so no
+  //    further OnUdpRead/OnUdpClose tasks are posted to demux_runner_.
+  RunOnIoThreadSync([this]() {
     if (udp_socket_) {
       udp_socket_->SignalReadPacket.disconnect(this);
       udp_socket_->SignalClose.disconnect(this);
       udp_socket_->Close();
       udp_socket_.reset();
     }
+  });
+
+  // 2. Drain any in-flight datagram tasks and tear down demuxer/players on
+  //    demux_runner_.
+  RunOnDemuxRunnerSync([this]() {
     StopPlayersOnThread();
     if (ts_parser_) {
       ts_parser_->SignalEOS(media::ERROR_END_OF_STREAM);
@@ -1423,7 +1482,7 @@ status_t MiracastPipeline::FeedRtpPacket(const uint8_t* data, size_t size) {
     return BAD_VALUE;
   }
   status_t res = OK;
-  RunOnMediaThreadSync([this, data, size, &res]() {
+  RunOnDemuxRunnerSync([this, data, size, &res]() {
     if (!ts_parser_) {
       ts_parser_ = std::make_unique<media::mpeg2ts::TSParser>();
     }
@@ -1438,15 +1497,36 @@ void MiracastPipeline::OnUdpRead(base::net::AsyncPacketSocket* /*socket*/,
                                  size_t size,
                                  const base::net::SocketAddress& /*remote*/,
                                  int64_t /*timestamp_us*/) {
-  ProcessDatagramOnThread(data, size);
+  if (!data || size == 0 || !demux_runner_ || !alive_->load()) {
+    return;
+  }
+  // Keep io_thread_ purely for non-blocking socket I/O: hand off datagram
+  // depacketization and MPEG-2 TS demuxing to demux_runner_.
+  auto alive = alive_;
+  std::vector<uint8_t> packet(data, data + size);
+  demux_runner_->PostTask([this, alive, pkt = std::move(packet)]() {
+    if (!alive->load()) {
+      return;
+    }
+    ProcessDatagramOnThread(pkt.data(), pkt.size());
+  });
 }
 
 void MiracastPipeline::OnUdpClose(base::net::AsyncPacketSocket* /*socket*/,
                                   int32_t error) {
   AVE_LOG(LS_WARNING) << "MiracastPipeline: UDP socket closed error=" << error;
-  if (listener_ && error != 0) {
-    listener_->OnPipelineError(FAILED_TRANSACTION);
+  if (!demux_runner_ || !alive_->load() || error == 0) {
+    return;
   }
+  auto alive = alive_;
+  demux_runner_->PostTask([this, alive]() {
+    if (!alive->load()) {
+      return;
+    }
+    if (listener_) {
+      listener_->OnPipelineError(FAILED_TRANSACTION);
+    }
+  });
 }
 
 status_t MiracastPipeline::ProcessDatagramOnThread(const uint8_t* data,

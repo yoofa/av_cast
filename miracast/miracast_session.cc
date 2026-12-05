@@ -7,14 +7,18 @@
 
 #include "av_cast/miracast/miracast_session.h"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
+#include <vector>
 
 #include "base/logging.h"
 #include "base/net/async_tcp_socket.h"
 #include "base/net/socket.h"
 #include "base/net/socket_address.h"
 #include "base/net/socket_thread.h"
+#include "base/task_util/default_task_runner_factory.h"
+#include "base/task_util/task_runner.h"
 #include "base/third_party/sigslot/sigslot.h"
 
 namespace ave {
@@ -26,16 +30,19 @@ namespace {
 constexpr const char* kSinkPublicMethods =
     "org.wfa.wfd1.0, GET_PARAMETER, SET_PARAMETER";
 
-// Default TCP RtspTransport backed by base::net::AsyncTCPSocket on
-// SocketThread.
+// Default TCP RtspTransport backed by base::net::AsyncTCPSocket on io_thread,
+// dispatching all Listener callbacks onto callback_runner (TaskRunner).
 class TcpRtspTransport final : public RtspTransport,
                                public sigslot::has_slots<> {
  public:
-  explicit TcpRtspTransport(base::net::SocketThread* thread)
-      : thread_(thread), alive_(std::make_shared<bool>(true)) {}
+  TcpRtspTransport(base::net::SocketThread* io_thread,
+                   base::TaskRunner* callback_runner)
+      : io_thread_(io_thread),
+        callback_runner_(callback_runner),
+        alive_(std::make_shared<std::atomic<bool>>(true)) {}
 
   ~TcpRtspTransport() override {
-    *alive_ = false;
+    alive_->store(false);
     Close();
   }
 
@@ -43,84 +50,115 @@ class TcpRtspTransport final : public RtspTransport,
 
   status_t Connect(const std::string& host, uint16_t port) override {
     Close();
-    if (!thread_ || !thread_->socket_server()) {
+    if (!io_thread_ || !io_thread_->socket_server() || !callback_runner_) {
       return NO_INIT;
     }
 
-    base::net::Socket* raw_socket =
-        thread_->socket_server()->CreateSocket(AF_INET, SOCK_STREAM);
-    if (!raw_socket) {
-      AVE_LOG(LS_ERROR) << "MiracastSession: failed to create TCP socket";
-      return UNKNOWN_ERROR;
-    }
-    raw_socket->SetOption(base::net::Socket::OPT_NODELAY, 1);
+    const uint64_t token = active_token_.fetch_add(1) + 1;
+    status_t err = OK;
+    bool already_connected = false;
+    RunOnIoThreadSync([this, &host, port, &err, &already_connected]() {
+      base::net::Socket* raw_socket =
+          io_thread_->socket_server()->CreateSocket(AF_INET, SOCK_STREAM);
+      if (!raw_socket) {
+        AVE_LOG(LS_ERROR) << "MiracastSession: failed to create TCP socket";
+        err = UNKNOWN_ERROR;
+        return;
+      }
+      raw_socket->SetOption(base::net::Socket::OPT_NODELAY, 1);
 
-    base::net::SocketAddress remote(host, port);
-    tcp_socket_.reset(base::net::AsyncTCPSocket::Create(
-        raw_socket, base::net::SocketAddress(), remote));
-    if (!tcp_socket_) {
-      AVE_LOG(LS_WARNING) << "MiracastSession: TCP connect initiation failed: "
-                          << host << ":" << port;
-      return FAILED_TRANSACTION;
-    }
+      base::net::SocketAddress remote(host, port);
+      tcp_socket_.reset(base::net::AsyncTCPSocket::Create(
+          raw_socket, base::net::SocketAddress(), remote));
+      if (!tcp_socket_) {
+        AVE_LOG(LS_WARNING)
+            << "MiracastSession: TCP connect initiation failed: " << host << ":"
+            << port;
+        err = FAILED_TRANSACTION;
+        return;
+      }
 
-    tcp_socket_->SignalConnect.connect(this, &TcpRtspTransport::OnTcpConnect);
-    tcp_socket_->SignalReadPacket.connect(this, &TcpRtspTransport::OnTcpRead);
-    tcp_socket_->SignalClose.connect(this, &TcpRtspTransport::OnTcpClose);
+      tcp_socket_->SignalConnect.connect(this, &TcpRtspTransport::OnTcpConnect);
+      tcp_socket_->SignalReadPacket.connect(this, &TcpRtspTransport::OnTcpRead);
+      tcp_socket_->SignalClose.connect(this, &TcpRtspTransport::OnTcpClose);
 
-    if (tcp_socket_->GetState() ==
-        base::net::AsyncPacketSocket::STATE_CONNECTED) {
-      const uint64_t token = ++connect_token_;
-      thread_->PostTask([this, token]() {
-        if (token == connect_token_ && tcp_socket_ && listener_) {
+      already_connected = (tcp_socket_->GetState() ==
+                           base::net::AsyncPacketSocket::STATE_CONNECTED);
+      err = OK;
+    });
+
+    if (err == OK && already_connected) {
+      auto alive = alive_;
+      callback_runner_->PostTask([this, alive, token]() {
+        if (!alive->load() || token != active_token_.load()) {
+          return;
+        }
+        if (listener_) {
           listener_->OnConnected();
         }
       });
     }
-    return OK;
+    return err;
   }
 
   status_t Send(const uint8_t* data, size_t size) override {
-    if (!tcp_socket_) {
-      return DEAD_OBJECT;
+    if (!io_thread_) {
+      return NO_INIT;
     }
-    int32_t sent = tcp_socket_->Send(data, size);
-    if (sent < 0) {
-      return FAILED_TRANSACTION;
-    }
-    return OK;
+    status_t err = OK;
+    RunOnIoThreadSync([this, data, size, &err]() {
+      if (!tcp_socket_) {
+        err = DEAD_OBJECT;
+        return;
+      }
+      const int32_t sent = tcp_socket_->Send(data, size);
+      err = (sent < 0) ? FAILED_TRANSACTION : OK;
+    });
+    return err;
   }
 
   void Close() override {
-    ++connect_token_;
-    if (tcp_socket_) {
-      tcp_socket_->SignalConnect.disconnect(this);
-      tcp_socket_->SignalReadPacket.disconnect(this);
-      tcp_socket_->SignalClose.disconnect(this);
-      tcp_socket_->Close();
-      if (in_socket_callback_ && thread_) {
-        // Defer ~AsyncTCPSocket() past the current Socket::SignalReadEvent
-        // emission to avoid re-entering its non-recursive sigslot mutex.
-        auto deferred =
-            std::shared_ptr<base::net::AsyncTCPSocket>(std::move(tcp_socket_));
-        thread_->PostTask([deferred]() mutable { deferred.reset(); });
-      } else {
+    active_token_.fetch_add(1);
+    if (!io_thread_) {
+      return;
+    }
+    RunOnIoThreadSync([this]() {
+      if (tcp_socket_) {
+        tcp_socket_->SignalConnect.disconnect(this);
+        tcp_socket_->SignalReadPacket.disconnect(this);
+        tcp_socket_->SignalClose.disconnect(this);
+        tcp_socket_->Close();
         tcp_socket_.reset();
       }
-    }
+    });
   }
 
  private:
+  void RunOnIoThreadSync(std::function<void()> task) {
+    if (!io_thread_) {
+      return;
+    }
+    if (io_thread_->IsCurrent()) {
+      task();
+    } else {
+      io_thread_->Invoke(std::move(task));
+    }
+  }
+
   void OnTcpConnect(base::net::AsyncPacketSocket* /*socket*/) {
+    if (!callback_runner_ || !alive_->load()) {
+      return;
+    }
     auto alive = alive_;
-    const bool prev = in_socket_callback_;
-    in_socket_callback_ = true;
-    if (listener_) {
-      listener_->OnConnected();
-    }
-    if (*alive) {
-      in_socket_callback_ = prev;
-    }
+    const uint64_t token = active_token_.load();
+    callback_runner_->PostTask([this, alive, token]() {
+      if (!alive->load() || token != active_token_.load()) {
+        return;
+      }
+      if (listener_) {
+        listener_->OnConnected();
+      }
+    });
   }
 
   void OnTcpRead(base::net::AsyncPacketSocket* /*socket*/,
@@ -128,36 +166,46 @@ class TcpRtspTransport final : public RtspTransport,
                  size_t size,
                  const base::net::SocketAddress& /*remote_addr*/,
                  int64_t /*timestamp_us*/) {
+    if (!callback_runner_ || !alive_->load() || !data || size == 0) {
+      return;
+    }
     auto alive = alive_;
-    const bool prev = in_socket_callback_;
-    in_socket_callback_ = true;
-    if (listener_) {
-      listener_->OnDataReceived(data, size);
-    }
-    if (*alive) {
-      in_socket_callback_ = prev;
-    }
+    const uint64_t token = active_token_.load();
+    std::vector<uint8_t> bytes(data, data + size);
+    callback_runner_->PostTask(
+        [this, alive, token, payload = std::move(bytes)]() {
+          if (!alive->load() || token != active_token_.load()) {
+            return;
+          }
+          if (listener_) {
+            listener_->OnDataReceived(payload.data(), payload.size());
+          }
+        });
   }
 
   void OnTcpClose(base::net::AsyncPacketSocket* /*socket*/, int32_t error) {
+    if (!callback_runner_ || !alive_->load()) {
+      return;
+    }
     auto alive = alive_;
-    const bool prev = in_socket_callback_;
-    in_socket_callback_ = true;
-    status_t status = (error == 0) ? OK : FAILED_TRANSACTION;
-    if (listener_) {
-      listener_->OnClosed(status);
-    }
-    if (*alive) {
-      in_socket_callback_ = prev;
-    }
+    const uint64_t token = active_token_.load();
+    const status_t status = (error == 0) ? OK : FAILED_TRANSACTION;
+    callback_runner_->PostTask([this, alive, token, status]() {
+      if (!alive->load() || token != active_token_.load()) {
+        return;
+      }
+      if (listener_) {
+        listener_->OnClosed(status);
+      }
+    });
   }
 
-  base::net::SocketThread* thread_ = nullptr;
+  base::net::SocketThread* io_thread_ = nullptr;
+  base::TaskRunner* callback_runner_ = nullptr;
   std::unique_ptr<base::net::AsyncTCPSocket> tcp_socket_;
   Listener* listener_ = nullptr;
-  uint64_t connect_token_ = 0;
-  std::shared_ptr<bool> alive_;
-  bool in_socket_callback_ = false;
+  std::atomic<uint64_t> active_token_{0};
+  std::shared_ptr<std::atomic<bool>> alive_;
 };
 
 }  // namespace
@@ -189,32 +237,52 @@ const char* MiracastSessionStateToString(MiracastSessionState state) {
 }
 
 MiracastSession::MiracastSession(MiracastSessionConfig config)
-    : config_(std::move(config)) {
-  if (config_.event_thread) {
-    event_thread_ = config_.event_thread;
+    : config_(std::move(config)),
+      alive_(std::make_shared<std::atomic<bool>>(true)) {
+  if (config_.io_thread) {
+    io_thread_ = config_.io_thread;
+  } else if (!config_.transport_factory) {
+    owned_io_thread_ = std::make_unique<base::net::SocketThread>();
+    owned_io_thread_->Start();
+    io_thread_ = owned_io_thread_.get();
+  }
+
+  if (config_.control_runner) {
+    control_runner_ = config_.control_runner;
   } else {
-    owned_thread_ = std::make_unique<base::net::SocketThread>();
-    owned_thread_->Start();
-    event_thread_ = owned_thread_.get();
+    base::TaskRunnerFactory* factory = config_.task_runner_factory;
+    if (!factory) {
+      owned_task_runner_factory_ = base::CreateDefaultTaskRunnerFactory();
+      factory = owned_task_runner_factory_.get();
+    }
+    owned_control_runner_ =
+        std::make_unique<base::TaskRunner>(factory->CreateTaskRunner(
+            "miracast_session", base::TaskRunnerFactory::Priority::NORMAL));
+    control_runner_ = owned_control_runner_.get();
   }
 }
 
 MiracastSession::~MiracastSession() {
   Stop();
-  if (owned_thread_) {
-    owned_thread_->Stop();
-    owned_thread_.reset();
+  alive_->store(false);
+  RunOnControlRunnerSync([]() {});
+  owned_control_runner_.reset();
+  control_runner_ = nullptr;
+  if (owned_io_thread_) {
+    owned_io_thread_->Stop();
+    owned_io_thread_.reset();
   }
+  io_thread_ = nullptr;
 }
 
-void MiracastSession::RunOnEventThreadSync(std::function<void()> task) {
-  if (!event_thread_) {
+void MiracastSession::RunOnControlRunnerSync(std::function<void()> task) {
+  if (!control_runner_) {
     return;
   }
-  if (event_thread_->IsCurrent()) {
+  if (control_runner_->IsCurrent()) {
     task();
   } else {
-    event_thread_->Invoke(std::move(task));
+    control_runner_->PostTaskAndWait(std::move(task));
   }
 }
 
@@ -222,11 +290,11 @@ void MiracastSession::SetListener(Listener* listener) {
   if (listener != nullptr) {
     started_or_listening_.store(true);
   }
-  RunOnEventThreadSync([this, listener]() { listener_ = listener; });
+  RunOnControlRunnerSync([this, listener]() { listener_ = listener; });
 }
 
 void MiracastSession::SetLocalRtpPorts(uint16_t rtp_port0, uint16_t rtp_port1) {
-  RunOnEventThreadSync([this, rtp_port0, rtp_port1]() {
+  RunOnControlRunnerSync([this, rtp_port0, rtp_port1]() {
     config_.capabilities.rtp_port0 = rtp_port0;
     config_.capabilities.rtp_port1 = rtp_port1;
   });
@@ -237,11 +305,15 @@ status_t MiracastSession::Start(const std::string& peer_ip,
   if (peer_ip.empty() || rtsp_port == 0) {
     return BAD_VALUE;
   }
-  if (!event_thread_) {
+  if (!control_runner_) {
     return NO_INIT;
   }
   started_or_listening_.store(true);
-  event_thread_->PostTask([this, peer_ip, rtsp_port]() {
+  auto alive = alive_;
+  control_runner_->PostTask([this, alive, peer_ip, rtsp_port]() {
+    if (!alive->load()) {
+      return;
+    }
     const uint64_t gen = ++generation_;
     StartOnThread(gen, peer_ip, rtsp_port);
   });
@@ -249,22 +321,28 @@ status_t MiracastSession::Start(const std::string& peer_ip,
 }
 
 status_t MiracastSession::Teardown() {
-  if (!event_thread_) {
+  if (!control_runner_) {
     return NO_INIT;
   }
-  if (event_thread_->IsCurrent()) {
+  if (control_runner_->IsCurrent()) {
     TeardownOnThread();
   } else {
-    event_thread_->PostTask([this]() { TeardownOnThread(); });
+    auto alive = alive_;
+    control_runner_->PostTask([this, alive]() {
+      if (!alive->load()) {
+        return;
+      }
+      TeardownOnThread();
+    });
   }
   return OK;
 }
 
 void MiracastSession::Stop() {
-  if (!event_thread_ || !started_or_listening_.exchange(false)) {
+  if (!control_runner_ || !started_or_listening_.exchange(false)) {
     return;
   }
-  RunOnEventThreadSync([this]() {
+  RunOnControlRunnerSync([this]() {
     ++generation_;
     listener_ = nullptr;
     StopOnThread(/*notify_closed=*/false);
@@ -272,26 +350,44 @@ void MiracastSession::Stop() {
 }
 
 status_t MiracastSession::RequestIdr() {
-  if (!event_thread_) {
+  if (!control_runner_) {
     return NO_INIT;
   }
-  event_thread_->PostTask([this]() { RequestIdrOnThread(); });
+  auto alive = alive_;
+  control_runner_->PostTask([this, alive]() {
+    if (!alive->load()) {
+      return;
+    }
+    RequestIdrOnThread();
+  });
   return OK;
 }
 
 status_t MiracastSession::Pause() {
-  if (!event_thread_) {
+  if (!control_runner_) {
     return NO_INIT;
   }
-  event_thread_->PostTask([this]() { PauseOnThread(); });
+  auto alive = alive_;
+  control_runner_->PostTask([this, alive]() {
+    if (!alive->load()) {
+      return;
+    }
+    PauseOnThread();
+  });
   return OK;
 }
 
 status_t MiracastSession::Resume() {
-  if (!event_thread_) {
+  if (!control_runner_) {
     return NO_INIT;
   }
-  event_thread_->PostTask([this]() { ResumeOnThread(); });
+  auto alive = alive_;
+  control_runner_->PostTask([this, alive]() {
+    if (!alive->load()) {
+      return;
+    }
+    ResumeOnThread();
+  });
   return OK;
 }
 
@@ -363,9 +459,10 @@ void MiracastSession::InitiateConnectOnThread(uint64_t generation) {
                    << (config_.connect_max_retries + 1) << ")";
 
   if (config_.transport_factory) {
-    transport_ = config_.transport_factory(event_thread_);
+    transport_ = config_.transport_factory(io_thread_, control_runner_);
   } else {
-    transport_ = std::make_unique<TcpRtspTransport>(event_thread_);
+    transport_ =
+        std::make_unique<TcpRtspTransport>(io_thread_, control_runner_);
   }
   if (!transport_) {
     FailSessionOnThread(NO_MEMORY, "Failed to create RTSP transport");
@@ -380,9 +477,17 @@ void MiracastSession::InitiateConnectOnThread(uint64_t generation) {
     transport_.reset();
 
     if (connect_attempts_ <= config_.connect_max_retries) {
-      event_thread_->PostDelayedTask(
-          [this, generation]() { InitiateConnectOnThread(generation); },
-          config_.connect_retry_interval_ms);
+      auto alive = alive_;
+      control_runner_->PostDelayedTask(
+          [this, alive, generation]() {
+            if (!alive->load()) {
+              return;
+            }
+            InitiateConnectOnThread(generation);
+          },
+          static_cast<uint64_t>(
+              std::max(0, config_.connect_retry_interval_ms)) *
+              1000ULL);
     } else {
       FailSessionOnThread(err, "RTSP TCP connect failed after retries");
     }
@@ -423,15 +528,20 @@ void MiracastSession::TeardownOnThread() {
        state_ == MiracastSessionState::kPaused)) {
     SendM8TeardownOnThread();
     const uint64_t gen = generation_;
-    event_thread_->PostDelayedTask(
-        [this, gen]() {
+    auto alive = alive_;
+    control_runner_->PostDelayedTask(
+        [this, alive, gen]() {
+          if (!alive->load()) {
+            return;
+          }
           if (gen == generation_ && state_ == MiracastSessionState::kTeardown) {
             AVE_LOG(LS_WARNING)
                 << "MiracastSession: TEARDOWN response timed out, closing";
             StopOnThread(/*notify_closed=*/true);
           }
         },
-        config_.teardown_timeout_ms);
+        static_cast<uint64_t>(std::max(0, config_.teardown_timeout_ms)) *
+            1000ULL);
   } else {
     StopOnThread(/*notify_closed=*/true);
   }
@@ -515,12 +625,20 @@ void MiracastSession::OnClosed(status_t error) {
     }
     if (connect_attempts_ <= config_.connect_max_retries) {
       const uint64_t gen = generation_;
+      auto alive = alive_;
       AVE_LOG(LS_INFO) << "MiracastSession: connect attempt failed, retrying "
                           "in "
                        << config_.connect_retry_interval_ms << " ms";
-      event_thread_->PostDelayedTask(
-          [this, gen]() { InitiateConnectOnThread(gen); },
-          config_.connect_retry_interval_ms);
+      control_runner_->PostDelayedTask(
+          [this, alive, gen]() {
+            if (!alive->load()) {
+              return;
+            }
+            InitiateConnectOnThread(gen);
+          },
+          static_cast<uint64_t>(
+              std::max(0, config_.connect_retry_interval_ms)) *
+              1000ULL);
       return;
     }
     FailSessionOnThread(error != OK ? error : FAILED_TRANSACTION,
@@ -907,9 +1025,15 @@ void MiracastSession::ScheduleWatchdogOnThread(uint64_t generation) {
   watchdog_running_ = true;
   const int interval_ms =
       config_.watchdog_interval_ms > 0 ? config_.watchdog_interval_ms : 1000;
-  event_thread_->PostDelayedTask(
-      [this, generation]() { OnWatchdogTickOnThread(generation); },
-      interval_ms);
+  auto alive = alive_;
+  control_runner_->PostDelayedTask(
+      [this, alive, generation]() {
+        if (!alive->load()) {
+          return;
+        }
+        OnWatchdogTickOnThread(generation);
+      },
+      static_cast<uint64_t>(interval_ms) * 1000ULL);
 }
 
 void MiracastSession::OnWatchdogTickOnThread(uint64_t generation) {

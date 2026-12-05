@@ -24,6 +24,8 @@
 
 namespace ave {
 namespace base {
+class TaskRunner;
+class TaskRunnerFactory;
 namespace net {
 class SocketThread;
 }  // namespace net
@@ -67,8 +69,9 @@ class RtspTransport {
   virtual void SetListener(Listener* listener) = 0;
 };
 
-using RtspTransportFactory =
-    std::function<std::unique_ptr<RtspTransport>(base::net::SocketThread*)>;
+using RtspTransportFactory = std::function<std::unique_ptr<RtspTransport>(
+    base::net::SocketThread* io_thread,
+    base::TaskRunner* callback_runner)>;
 
 struct MiracastSessionConfig {
   WfdCapabilities capabilities = WfdCapabilities::CreateDefaultSink();
@@ -94,8 +97,16 @@ struct MiracastSessionConfig {
   // Maximum time to wait for M8 TEARDOWN 200 OK before closing TCP.
   int teardown_timeout_ms = 2000;
 
-  // Optional external SocketThread. When null, MiracastSession owns one.
-  base::net::SocketThread* event_thread = nullptr;
+  // Optional shared network Reactor thread used strictly for non-blocking TCP
+  // socket I/O. When null (and transport_factory is unset), MiracastSession
+  // creates and owns a SocketThread.
+  base::net::SocketThread* io_thread = nullptr;
+
+  // Optional external TaskRunner for RTSP state machine, timers, and Listener
+  // callbacks. When null, MiracastSession creates a private TaskRunner via
+  // task_runner_factory (or the default factory).
+  base::TaskRunner* control_runner = nullptr;
+  base::TaskRunnerFactory* task_runner_factory = nullptr;
 
   // Optional custom transport factory (defaults to TCP AsyncTCPSocket).
   RtspTransportFactory transport_factory;
@@ -181,7 +192,7 @@ class MiracastSession : public RtspTransport::Listener {
     int64_t sent_time_ms = 0;
   };
 
-  // RtspTransport::Listener (called on event_thread_).
+  // RtspTransport::Listener (called on control_runner_).
   void OnConnected() override;
   void OnDataReceived(const uint8_t* data, size_t size) override;
   void OnClosed(status_t error) override;
@@ -226,11 +237,15 @@ class MiracastSession : public RtspTransport::Listener {
   int EffectiveKeepaliveTimeoutMsOnThread() const;
   static int64_t NowMs();
 
-  void RunOnEventThreadSync(std::function<void()> task);
+  void RunOnControlRunnerSync(std::function<void()> task);
 
   MiracastSessionConfig config_;
-  std::unique_ptr<base::net::SocketThread> owned_thread_;
-  base::net::SocketThread* event_thread_ = nullptr;
+  std::unique_ptr<base::net::SocketThread> owned_io_thread_;
+  base::net::SocketThread* io_thread_ = nullptr;
+  std::unique_ptr<base::TaskRunnerFactory> owned_task_runner_factory_;
+  std::unique_ptr<base::TaskRunner> owned_control_runner_;
+  base::TaskRunner* control_runner_ = nullptr;
+  std::shared_ptr<std::atomic<bool>> alive_;
 
   // Shared read-only snapshots protected by snapshot_mutex_.
   mutable std::mutex snapshot_mutex_;

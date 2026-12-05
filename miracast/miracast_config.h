@@ -19,6 +19,13 @@
 #include "base/net/wifi_p2p/wifi_p2p_types.h"
 
 namespace ave {
+namespace base {
+class TaskRunnerFactory;
+namespace net {
+class SocketThread;
+}  // namespace net
+}  // namespace base
+
 namespace cast {
 namespace miracast {
 
@@ -95,6 +102,18 @@ struct MiracastConfig {
   // Automatically request an H.264 IDR keyframe via M13 when RTP packet loss
   // is detected by MiracastPipeline.
   bool auto_request_idr_on_packet_loss = true;
+
+  // Optional shared network Reactor thread used strictly for non-blocking
+  // socket I/O (Wi-Fi P2P ctrl socket, RTSP TCP, RTP UDP). Matches
+  // base::net::MdnsManagerConfig::io_thread so multiple network services can
+  // share a single application-wide SocketThread. When null, MiracastSink
+  // creates and owns one internal SocketThread.
+  base::net::SocketThread* io_thread = nullptr;
+
+  // Optional TaskRunnerFactory used to create business/media TaskRunners
+  // (control state machine, MPEG-2 TS demux, decode, playback). When null,
+  // the default TaskRunnerFactory is used.
+  base::TaskRunnerFactory* task_runner_factory = nullptr;
 
   // Session RTSP tuning (connect retries, keep-alive timeout, etc.).
   MiracastSessionConfig session_config;
