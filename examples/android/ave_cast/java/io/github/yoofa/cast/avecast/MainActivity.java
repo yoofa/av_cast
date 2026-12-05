@@ -170,7 +170,7 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
   @Override
   public void onStateChanged(@NonNull String state) {
     renderState(state);
-    if ("STREAMING".equals(state)) {
+    if ("RTSP_NEGOTIATING".equals(state) || "STREAMING".equals(state)) {
       if (resumed && !castLaunchedForCurrentSession) {
         castLaunchedForCurrentSession = true;
         launchCastActivity();

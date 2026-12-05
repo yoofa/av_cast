@@ -378,6 +378,9 @@ void MiracastSink::SetCodecFactory(
 void MiracastSink::SetVideoRender(
     std::shared_ptr<media::VideoRender> video_render) {
   RunOnControlThreadSync([this, render = std::move(video_render)]() mutable {
+    if (config_.video_render == render) {
+      return;
+    }
     config_.video_render = render;
     if (pipeline_) {
       pipeline_->SetVideoRender(std::move(render));

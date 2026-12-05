@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -49,6 +50,7 @@ public class CastActivity extends AppCompatActivity
   private boolean closing;
   private int videoWidth;
   private int videoHeight;
+  private Surface attachedSurface;
 
   private final Runnable hideOverlayRunnable = () -> setOverlayVisible(false);
   private final Runnable statsPollRunnable =
@@ -137,7 +139,7 @@ public class CastActivity extends AppCompatActivity
 
   @Override
   protected void onDestroy() {
-    MiracastSinkManager.getInstance().setSurface(null);
+    detachSurface();
     super.onDestroy();
   }
 
@@ -171,16 +173,32 @@ public class CastActivity extends AppCompatActivity
 
   @Override
   public void surfaceCreated(@NonNull SurfaceHolder holder) {
-    MiracastSinkManager.getInstance().setSurface(holder.getSurface());
+    attachSurface(holder.getSurface());
   }
 
   @Override
   public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height) {
-    MiracastSinkManager.getInstance().setSurface(holder.getSurface());
+    attachSurface(holder.getSurface());
   }
 
   @Override
   public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
+    detachSurface();
+  }
+
+  private void attachSurface(Surface surface) {
+    if (closing || surface == null || surface == attachedSurface) {
+      return;
+    }
+    attachedSurface = surface;
+    MiracastSinkManager.getInstance().setSurface(surface);
+  }
+
+  private void detachSurface() {
+    if (attachedSurface == null) {
+      return;
+    }
+    attachedSurface = null;
     MiracastSinkManager.getInstance().setSurface(null);
   }
 
@@ -292,7 +310,7 @@ public class CastActivity extends AppCompatActivity
       return;
     }
     closing = true;
-    MiracastSinkManager.getInstance().setSurface(null);
+    detachSurface();
     MiracastSinkManager.getInstance().disconnect();
     finish();
   }
@@ -302,7 +320,7 @@ public class CastActivity extends AppCompatActivity
       return;
     }
     closing = true;
-    MiracastSinkManager.getInstance().setSurface(null);
+    detachSurface();
     if (showToast) {
       Toast.makeText(this, R.string.cast_disconnected_toast, Toast.LENGTH_SHORT).show();
     }

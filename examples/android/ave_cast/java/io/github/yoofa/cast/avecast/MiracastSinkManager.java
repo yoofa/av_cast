@@ -58,6 +58,7 @@ public final class MiracastSinkManager implements MiracastSink.Listener {
   private String parametersSummary = "";
   private String lastErrorDetail = "";
   private List<MiracastPeer> peers = Collections.emptyList();
+  @Nullable private Surface currentSurface;
   private volatile boolean listeningDesired;
 
   private final Runnable recoveryRunnable = this::recoverToListeningIfNeeded;
@@ -200,6 +201,9 @@ public final class MiracastSinkManager implements MiracastSink.Listener {
     if (active == null) {
       return 0;
     }
+    synchronized (stateLock) {
+      currentSurface = null;
+    }
     active.setSurface(null);
     int res = active.stop();
     Log.i(TAG, "stopListening: stop() -> " + res);
@@ -236,6 +240,7 @@ public final class MiracastSinkManager implements MiracastSink.Listener {
       rtpPort = newRtpPort;
       oldSink = sink;
       sink = null;
+      currentSurface = null;
       currentState = "UNINITIALIZED";
       parametersSummary = "";
       peers = Collections.emptyList();
@@ -263,6 +268,12 @@ public final class MiracastSinkManager implements MiracastSink.Listener {
   }
 
   public void setSurface(@Nullable Surface surface) {
+    synchronized (stateLock) {
+      if (currentSurface == surface) {
+        return;
+      }
+      currentSurface = surface;
+    }
     MiracastSink active = sink;
     if (active != null) {
       active.setSurface(surface);

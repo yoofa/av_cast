@@ -49,7 +49,8 @@ constexpr uint8_t kRtpPayloadTypeMp2t = 33;
 constexpr size_t kTsPacketSize = 188;
 constexpr uint8_t kTsSyncByte = 0x47;
 
-constexpr size_t kMaxPendingVideoFrames = 12;
+constexpr size_t kMaxPendingVideoFrames = 32;
+constexpr size_t kMaxCachedGopFrames = 24;
 constexpr size_t kMaxPendingAudioFrames = 24;
 constexpr int kMaxQueuedAudioChunks = 16;
 constexpr int kAudioWriteZeroRetries = 25;
@@ -271,6 +272,42 @@ void ConvertToPcm16Le(const uint8_t* src,
   out->assign(src, src + src_size);
 }
 
+bool IsVideoKeyFrame(const uint8_t* data,
+                     size_t size,
+                     media::CodecId codec_id) {
+  if (!data || size < 4) {
+    return false;
+  }
+  size_t i = 0;
+  while (i + 3 < size) {
+    size_t nal_start = 0;
+    if (data[i] == 0x00 && data[i + 1] == 0x00 && data[i + 2] == 0x01) {
+      nal_start = i + 3;
+    } else if (i + 4 < size && data[i] == 0x00 && data[i + 1] == 0x00 &&
+               data[i + 2] == 0x00 && data[i + 3] == 0x01) {
+      nal_start = i + 4;
+    }
+    if (nal_start > 0 && nal_start < size) {
+      const uint8_t header = data[nal_start];
+      if (codec_id == media::CodecId::AVE_CODEC_ID_H264) {
+        const uint8_t nal_type = header & 0x1F;
+        if (nal_type == 5) {
+          return true;
+        }
+      } else if (codec_id == media::CodecId::AVE_CODEC_ID_HEVC) {
+        const uint8_t nal_type = (header >> 1) & 0x3F;
+        if (nal_type >= 16 && nal_type <= 21) {
+          return true;
+        }
+      }
+      i = nal_start;
+      continue;
+    }
+    ++i;
+  }
+  return false;
+}
+
 std::unique_ptr<base::TaskRunner> CreateWorkerRunner(const char* name) {
   auto factory = base::CreateDefaultTaskRunnerFactory();
   return std::make_unique<base::TaskRunner>(
@@ -308,10 +345,32 @@ class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
             return;
           }
           video_render_ = std::move(render);
-          // Reconfigure the decoder lazily on the next access unit so hardware
-          // surface codecs (e.g. AndroidNdkMediaCodec) rebind the new surface.
+          // Reconfigure the decoder so hardware surface codecs (e.g.
+          // AndroidNdkMediaCodec) bind the new surface cleanly.
           if (codec_) {
             TeardownCodecOnRunner();
+          }
+          pending_frames_.clear();
+          if (!video_render_) {
+            gop_cache_.clear();
+            return;
+          }
+          // If frames arrived before the surface attached (e.g. while
+          // CastActivity was launching), replay the cached contiguous GOP
+          // starting from the latest IDR so rendering begins immediately.
+          if (!gop_cache_.empty() && current_format_) {
+            if (ConfigureCodecOnRunner()) {
+              AVE_LOG(LS_INFO)
+                  << "MiracastPipeline: replaying " << gop_cache_.size()
+                  << " cached GOP frame(s) onto newly attached surface";
+              while (!gop_cache_.empty()) {
+                pending_frames_.push_back(std::move(gop_cache_.front()));
+                gop_cache_.pop_front();
+              }
+              DrainInputsOnRunner();
+            } else {
+              gop_cache_.clear();
+            }
           }
         });
   }
@@ -336,10 +395,13 @@ class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
                             current_format_->height() != format->height()) ||
                            !SamePrivateData(current_format_, format);
       current_format_ = format;
-      if (changed && codec_) {
-        AVE_LOG(LS_INFO) << "MiracastPipeline: video format changed, "
-                            "reconfiguring decoder";
-        TeardownCodecOnRunner();
+      if (changed) {
+        gop_cache_.clear();
+        if (codec_) {
+          AVE_LOG(LS_INFO) << "MiracastPipeline: video format changed, "
+                              "reconfiguring decoder";
+          TeardownCodecOnRunner();
+        }
       }
     });
   }
@@ -353,6 +415,7 @@ class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
         return;
       }
       pending_frames_.clear();
+      gop_cache_.clear();
       if (codec_) {
         codec_->Flush();
       }
@@ -365,6 +428,10 @@ class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
     }
     runner_->PostTask([this, frame]() {
       if (stopping_.load()) {
+        return;
+      }
+      if (!video_render_) {
+        CacheFrameWithoutRenderOnRunner(frame);
         return;
       }
       if (!codec_) {
@@ -388,6 +455,7 @@ class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
       runner_->PostTaskAndWait([this]() {
         TeardownCodecOnRunner();
         pending_frames_.clear();
+        gop_cache_.clear();
       });
       // Drain any callback tasks queued just before SetCallback(nullptr).
       runner_->PostTaskAndWait([]() {});
@@ -438,6 +506,29 @@ class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
   void OnFrameRendered(std::shared_ptr<media::Message> /*notify*/) override {}
 
  private:
+  void CacheFrameWithoutRenderOnRunner(
+      const std::shared_ptr<media::MediaFrame>& frame) {
+    if (!current_format_) {
+      return;
+    }
+    const media::CodecId codec_id = ResolveCodecId(*current_format_);
+    if (IsVideoKeyFrame(frame->data(), frame->size(), codec_id)) {
+      gop_cache_.clear();
+      gop_cache_.push_back(frame);
+      return;
+    }
+    if (gop_cache_.empty()) {
+      return;
+    }
+    if (gop_cache_.size() < kMaxCachedGopFrames) {
+      gop_cache_.push_back(frame);
+    } else {
+      // Too many frames accumulated without a surface; drop the stale GOP so
+      // we only replay a contiguous GOP up to live when the surface attaches.
+      gop_cache_.clear();
+    }
+  }
+
   bool ShouldRenderVideoFrame(base::Timestamp /*pts*/) const {
     if (freerun_.load()) {
       return true;
@@ -622,6 +713,7 @@ class MiracastPipeline::VideoDecoderPlayer final : public media::CodecCallback {
   std::shared_ptr<media::Codec> codec_;
   std::deque<size_t> free_input_indices_;
   std::deque<std::shared_ptr<media::MediaFrame>> pending_frames_;
+  std::deque<std::shared_ptr<media::MediaFrame>> gop_cache_;
 };
 
 // =============================================================================

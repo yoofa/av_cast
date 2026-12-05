@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -79,9 +80,35 @@ class MiracastSinkJniHolder final : public MiracastObserver {
       sink_->Shutdown();
       sink_.reset();
     }
+    std::scoped_lock lock(render_mutex_);
+    current_render_.reset();
   }
 
   MiracastSink* sink() { return sink_.get(); }
+
+  void SetNativeWindow(ANativeWindow* window) {
+    std::shared_ptr<media::AndroidNativeWindowRender> next_render;
+    {
+      std::scoped_lock lock(render_mutex_);
+      if (!window) {
+        if (!current_render_) {
+          return;
+        }
+        current_render_.reset();
+      } else {
+        if (current_render_ &&
+            current_render_->android_native_window() == window) {
+          return;
+        }
+        next_render =
+            std::make_shared<media::AndroidNativeWindowRender>(window);
+        current_render_ = next_render;
+      }
+    }
+    if (sink_) {
+      sink_->SetVideoRender(std::move(next_render));
+    }
+  }
 
   void OnStateChanged(MiracastSinkState state) override {
     JNIEnv* env = AttachCurrentThreadIfNeeded();
@@ -161,6 +188,8 @@ class MiracastSinkJniHolder final : public MiracastObserver {
  private:
   jni_zero::ScopedJavaGlobalRef<jobject> j_sink_;
   std::unique_ptr<MiracastSink> sink_;
+  std::mutex render_mutex_;
+  std::shared_ptr<media::AndroidNativeWindowRender> current_render_;
 };
 
 MiracastSinkJniHolder* FromHandle(jlong handle) {
@@ -236,19 +265,18 @@ static void JNI_MiracastSink_SetSurface(
     return;
   }
   if (surface.is_null()) {
-    holder->sink()->SetVideoRender(nullptr);
+    holder->SetNativeWindow(nullptr);
     return;
   }
   ANativeWindow* window = ANativeWindow_fromSurface(env, surface.obj());
   if (!window) {
     AVE_LOG(LS_WARNING)
         << "JNI_MiracastSink_SetSurface: ANativeWindow_fromSurface failed";
-    holder->sink()->SetVideoRender(nullptr);
+    holder->SetNativeWindow(nullptr);
     return;
   }
-  auto render = std::make_shared<media::AndroidNativeWindowRender>(window);
+  holder->SetNativeWindow(window);
   ANativeWindow_release(window);
-  holder->sink()->SetVideoRender(std::move(render));
 }
 
 static void JNI_MiracastSink_SetFreerun(JNIEnv* /*env*/,

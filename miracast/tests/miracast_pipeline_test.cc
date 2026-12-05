@@ -721,6 +721,81 @@ TEST(MiracastPipelineTest, MiracastSinkMediaInjectionAndFreerunToggle) {
   sink.SetCodecFactory(nullptr);
 }
 
+TEST(MiracastPipelineTest, ReplaysCachedGopWhenVideoRenderAttachesLate) {
+  auto codec_factory = std::make_shared<FakeCodecFactory>();
+
+  MiracastPipelineConfig cfg;
+  cfg.rtp_port = 0;
+  cfg.codec_factory = codec_factory;
+  cfg.video_render = nullptr;
+  cfg.freerun = true;
+
+  MiracastPipeline pipeline(cfg);
+
+  // Minimal valid H.264 Baseline SPS (16x16) + PPS + IDR slice.
+  std::vector<uint8_t> h264_idr = {
+      0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x0A, 0xF8, 0x41,
+      0xA2, 0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x38, 0x80, 0x00,
+      0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21, 0xA0,
+  };
+  h264_idr.insert(h264_idr.end(), 16, 0x00);
+  // Follow-up P-slice AU triggers ESQueue to emit the IDR AU.
+  std::vector<uint8_t> h264_p = {
+      0x00, 0x00, 0x00, 0x01, 0x09, 0x10, 0x00,
+      0x00, 0x00, 0x01, 0x61, 0x9A, 0x00, 0x01,
+  };
+  h264_p.insert(h264_p.end(), 24, 0x00);
+
+  std::vector<uint8_t> ts_stream;
+  auto append_ts = [&](const std::array<uint8_t, 188>& pkt) {
+    ts_stream.insert(ts_stream.end(), pkt.begin(), pkt.end());
+  };
+  append_ts(MakePatPacket(0));
+  append_ts(MakePmtPacket(0));
+  append_ts(MakeTsPacket(0x1011, 0, true, WrapPes(0xE0, 9000, h264_idr)));
+  append_ts(MakeTsPacket(0x1011, 1, true, WrapPes(0xE0, 12000, h264_p)));
+  append_ts(MakeTsPacket(0x1011, 2, true, WrapPes(0xE0, 15000, h264_p)));
+
+  ASSERT_EQ(pipeline.FeedRtpPacket(ts_stream.data(), ts_stream.size()), OK);
+
+  // Wait until at least 1 video AU has been demuxed while no surface is bound.
+  for (int i = 0; i < 50; ++i) {
+    if (pipeline.GetStats().video_frames_demuxed >= 1u) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_GE(pipeline.GetStats().video_frames_demuxed, 1u);
+
+  // Decoder must not have been spun up before a VideoRender is attached.
+  {
+    std::scoped_lock lock(codec_factory->mu_);
+    EXPECT_EQ(codec_factory->video_codec_, nullptr);
+  }
+
+  // Now attach the VideoRender without feeding any additional packets; the
+  // cached IDR GOP must replay and render immediately.
+  auto video_render = std::make_shared<RecordingVideoRender>();
+  pipeline.SetVideoRender(video_render);
+  ASSERT_TRUE(video_render->WaitForFrames(1));
+
+  // Re-attaching the identical VideoRender must be a no-op (no teardown).
+  std::shared_ptr<FakeDecoderCodec> first_codec;
+  {
+    std::scoped_lock lock(codec_factory->mu_);
+    first_codec = codec_factory->video_codec_;
+  }
+  ASSERT_NE(first_codec, nullptr);
+  pipeline.SetVideoRender(video_render);
+  {
+    std::scoped_lock lock(codec_factory->mu_);
+    EXPECT_EQ(codec_factory->video_codec_, first_codec);
+    EXPECT_FALSE(first_codec->stopped_);
+  }
+
+  pipeline.Stop();
+}
+
 }  // namespace
 }  // namespace miracast
 }  // namespace cast
