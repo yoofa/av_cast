@@ -17,6 +17,12 @@
     <uses-permission
         android:name="android.permission.CONFIGURE_WIFI_DISPLAY"
         tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.OVERRIDE_WIFI_CONFIG"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.NETWORK_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <uses-feature android:name="android.hardware.wifi.direct" android:required="true" />
     <uses-feature android:name="android.software.leanback" android:required="false" />

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <privapp-permissions package="io.github.yoofa.cast.avecast">
+        <permission name="android.permission.OVERRIDE_WIFI_CONFIG" />
+        <permission name="android.permission.NETWORK_SETTINGS" />
+        <permission name="android.permission.CONFIGURE_WIFI_DISPLAY" />
+    </privapp-permissions>
+</permissions>
+
