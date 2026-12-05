@@ -48,6 +48,7 @@
     <string name="settings_rtp_port_hint">UDP port for incoming RTP/MP2T (default 19000)</string>
     <string name="settings_auto_listen">Auto-start listening</string>
     <string name="settings_freerun">Freerun mode (no A/V sync pacing)</string>
+    <string name="settings_texture_render">TextureRender (GPU via SurfaceView)</string>
     <string name="settings_section_about">About</string>
     <string name="settings_about_summary">AVE Cast Miracast Sink (Material 3)</string>
     <string name="save">Save</string>

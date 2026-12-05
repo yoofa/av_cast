@@ -50,6 +50,11 @@ public class SettingsActivity extends AppCompatActivity {
           settings.setFreerun(enabled);
           MiracastSinkManager.getInstance().setFreerun(enabled);
         });
+
+    MaterialSwitch switchTextureRender = findViewById(R.id.switchTextureRender);
+    switchTextureRender.setChecked(settings.isTextureRender());
+    switchTextureRender.setOnCheckedChangeListener(
+        (buttonView, enabled) -> settings.setTextureRender(enabled));
   }
 
   private void refreshSummaries() {

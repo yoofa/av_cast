@@ -152,11 +152,28 @@
                     style="@style/AveCastSettingsHeading"
                     android:text="@string/settings_section_playback" />
 
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchFreerun"
-                    style="@style/AveCastSetting"
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
                     android:background="@drawable/card_surface"
-                    android:text="@string/settings_freerun" />
+                    android:orientation="vertical">
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchFreerun"
+                        style="@style/AveCastSetting"
+                        android:text="@string/settings_freerun" />
+
+                    <com.google.android.material.divider.MaterialDivider
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        app:dividerInsetEnd="16dp"
+                        app:dividerInsetStart="16dp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchTextureRender"
+                        style="@style/AveCastSetting"
+                        android:text="@string/settings_texture_render" />
+                </LinearLayout>
 
                 <TextView
                     style="@style/AveCastSettingsHeading"

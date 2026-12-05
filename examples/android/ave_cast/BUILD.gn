@@ -65,6 +65,7 @@ if (is_android) {
       "java/io/github/yoofa/cast/avecast/MainActivity.java",
       "java/io/github/yoofa/cast/avecast/MiracastSinkManager.java",
       "java/io/github/yoofa/cast/avecast/SettingsActivity.java",
+      "java/io/github/yoofa/cast/avecast/SurfaceTextureGlRenderer.java",
     ]
     resources_package = "io.github.yoofa.cast.avecast"
     deps = [

@@ -11,6 +11,7 @@ public final class CastSettings {
   private static final String KEY_RTP_PORT = "rtp_port";
   private static final String KEY_FREERUN = "freerun";
   private static final String KEY_AUTO_LISTEN = "auto_listen";
+  private static final String KEY_TEXTURE_RENDER = "texture_render";
 
   public static final String DEFAULT_DEVICE_NAME = "AVE Cast";
   public static final int DEFAULT_RTP_PORT = 19000;
@@ -66,5 +67,13 @@ public final class CastSettings {
 
   public void setAutoListen(boolean autoListen) {
     prefs.edit().putBoolean(KEY_AUTO_LISTEN, autoListen).apply();
+  }
+
+  public boolean isTextureRender() {
+    return prefs.getBoolean(KEY_TEXTURE_RENDER, false);
+  }
+
+  public void setTextureRender(boolean textureRender) {
+    prefs.edit().putBoolean(KEY_TEXTURE_RENDER, textureRender).apply();
   }
 }

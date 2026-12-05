@@ -1,9 +1,11 @@
 package io.github.yoofa.cast.avecast;
 
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.Surface;
@@ -18,6 +20,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.regex.Matcher;
@@ -32,6 +35,7 @@ import java.util.regex.Pattern;
  */
 public class CastActivity extends AppCompatActivity
     implements MiracastSinkManager.Listener, SurfaceHolder.Callback {
+  private static final String TAG = "CastActivity";
   private static final long OVERLAY_AUTO_HIDE_MS = 4000L;
   private static final long STATS_POLL_INTERVAL_MS = 1000L;
   private static final Pattern RESOLUTION_PATTERN = Pattern.compile("(\\d+)x(\\d+)");
@@ -48,9 +52,11 @@ public class CastActivity extends AppCompatActivity
 
   private boolean overlayVisible = true;
   private boolean closing;
+  private boolean useTextureRender;
   private int videoWidth;
   private int videoHeight;
-  private Surface attachedSurface;
+  @Nullable private Surface attachedOutputSurface;
+  @Nullable private SurfaceTextureGlRenderer glRenderer;
 
   private final Runnable hideOverlayRunnable = () -> setOverlayVisible(false);
   private final Runnable statsPollRunnable =
@@ -76,6 +82,7 @@ public class CastActivity extends AppCompatActivity
     super.onCreate(savedInstanceState);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     setContentView(R.layout.activity_cast);
+    useTextureRender = new CastSettings(this).isTextureRender();
 
     castRoot = findViewById(R.id.castRoot);
     surfaceView = findViewById(R.id.castSurfaceView);
@@ -173,12 +180,13 @@ public class CastActivity extends AppCompatActivity
 
   @Override
   public void surfaceCreated(@NonNull SurfaceHolder holder) {
-    attachSurface(holder.getSurface());
+    Rect frame = holder.getSurfaceFrame();
+    attachSurface(holder.getSurface(), frame.width(), frame.height());
   }
 
   @Override
   public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height) {
-    attachSurface(holder.getSurface());
+    attachSurface(holder.getSurface(), width, height);
   }
 
   @Override
@@ -186,20 +194,45 @@ public class CastActivity extends AppCompatActivity
     detachSurface();
   }
 
-  private void attachSurface(Surface surface) {
-    if (closing || surface == null || surface == attachedSurface) {
+  private void attachSurface(@Nullable Surface outputSurface, int width, int height) {
+    if (closing || outputSurface == null) {
       return;
     }
-    attachedSurface = surface;
-    MiracastSinkManager.getInstance().setSurface(surface);
+    if (outputSurface == attachedOutputSurface) {
+      if (glRenderer != null && width > 0 && height > 0) {
+        glRenderer.resize(width, height);
+      }
+      return;
+    }
+
+    detachSurface();
+    attachedOutputSurface = outputSurface;
+
+    if (useTextureRender) {
+      SurfaceTextureGlRenderer renderer = new SurfaceTextureGlRenderer();
+      Surface producerSurface = renderer.start(outputSurface, width, height);
+      if (producerSurface != null) {
+        glRenderer = renderer;
+        MiracastSinkManager.getInstance().setSurface(producerSurface);
+        return;
+      }
+      Log.w(TAG, "TextureRender initialization failed; falling back to direct SurfaceView");
+    }
+
+    MiracastSinkManager.getInstance().setSurface(outputSurface);
   }
 
   private void detachSurface() {
-    if (attachedSurface == null) {
+    if (attachedOutputSurface == null && glRenderer == null) {
       return;
     }
-    attachedSurface = null;
+    attachedOutputSurface = null;
+    // Detach producer surface from native MediaCodec before releasing EGL/SurfaceTexture.
     MiracastSinkManager.getInstance().setSurface(null);
+    if (glRenderer != null) {
+      glRenderer.release();
+      glRenderer = null;
+    }
   }
 
   @Override
@@ -296,7 +329,10 @@ public class CastActivity extends AppCompatActivity
     mainHandler.removeCallbacks(hideOverlayRunnable);
     String params = MiracastSinkManager.getInstance().getParametersSummary();
     String stats = MiracastSinkManager.getInstance().getStatsSummary();
-    String message = (params.isEmpty() ? "" : params + "\n\n") + stats;
+    String renderMode =
+        glRenderer != null ? "Render: TextureRender (GPU)" : "Render: SurfaceView (HW Direct)";
+    String message =
+        (params.isEmpty() ? "" : params + "\n") + renderMode + "\n\n" + stats;
     new MaterialAlertDialogBuilder(this)
         .setTitle(R.string.cast_info)
         .setMessage(message)
