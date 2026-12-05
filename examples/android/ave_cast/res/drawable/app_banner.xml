@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#2A1F3D"
+        android:pathData="M0,0H320V180H0Z" />
+    <!-- Cast glyph scaled 3.2x and centered at (160, 90) for 16:9 Android TV / Leanback banner. -->
+    <group
+        android:scaleX="3.2"
+        android:scaleY="3.2"
+        android:translateX="83.2"
+        android:translateY="13.2">
+        <path
+            android:fillColor="#D7BDFF"
+            android:pathData="M10,12H38Q40,12 40,14V34Q40,36 38,36H29V33H37V15H11V20H8V14Q8,12 10,12Z" />
+        <path
+            android:fillColor="#F5EFFA"
+            android:pathData="M8,32v4h4c0,-2.21 -1.79,-4 -4,-4zM8,26v3c3.87,0 7,3.13 7,7h3c0,-5.52 -4.48,-10 -10,-10zM8,20v3c7.18,0 13,5.82 13,13h3c0,-8.84 -7.16,-16 -16,-16z" />
+    </group>
+</vector>

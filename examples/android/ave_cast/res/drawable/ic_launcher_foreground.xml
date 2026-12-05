@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Original 48x48 Cast glyph (bounds x=8..40, y=12..36) scaled 1.4x and centered at (54,54),
+         fitting comfortably inside the 66dp adaptive icon safe zone (radius 28dp < 33dp). -->
+    <group
+        android:scaleX="1.4"
+        android:scaleY="1.4"
+        android:translateX="20.4"
+        android:translateY="20.4">
+        <path
+            android:fillColor="#D7BDFF"
+            android:pathData="M10,12H38Q40,12 40,14V34Q40,36 38,36H29V33H37V15H11V20H8V14Q8,12 10,12Z" />
+        <path
+            android:fillColor="#F5EFFA"
+            android:pathData="M8,32v4h4c0,-2.21 -1.79,-4 -4,-4zM8,26v3c3.87,0 7,3.13 7,7h3c0,-5.52 -4.48,-10 -10,-10zM8,20v3c7.18,0 13,5.82 13,13h3c0,-8.84 -7.16,-16 -16,-16z" />
+    </group>
+</vector>
