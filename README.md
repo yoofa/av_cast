@@ -1,6 +1,18 @@
 # av_cast — Miracast (Wi-Fi Display) Sink
 
-Cross-platform C++ Miracast (Wi-Fi Display 1.1) Sink built on top of `base/net/wifi_p2p`, `base/net` (`SocketThread`, `AsyncTCPSocket`, `AsyncUDPSocket`), and `media/modules/mpeg2ts` (`TSParser`).
+Cross-platform C++ Miracast (Wi-Fi Display 1.1) Sink built on top of `base/net/wifi_p2p`, `base/net` (`SocketThread`, `AsyncTCPSocket`, `AsyncUDPSocket`), `media/modules/mpeg2ts` (`TSParser`), `media/codec`, `media/video`, and `media/audio`.
+
+## Demo & Latency
+
+### AVE Cast Main UI (Android TV / Material 3)
+
+![AVE Cast Main UI](docs/main_cap.png)
+
+### End-to-End Latency Measurement (~100 ms)
+
+Xiaomi Pad 5 Pro casting to a Xiaomi TV Box running `AveCast.apk` (~100 ms glass-to-glass latency):
+
+![Latency Measurement (~100ms, Xiaomi Pad 5 Pro -> Xiaomi TV Box)](docs/latency_measure.jpg)
 
 ## Architecture
 
@@ -21,8 +33,9 @@ MiracastSink  (av_cast/miracast/miracast_sink.{h,cc})
 - `av_cast/miracast/` — Core C++ Miracast Sink, Session, Pipeline, RTSP framer, and unit tests
 - `av_cast/miracast/wfd/` — WFD Device Info IE, Sink Capabilities, and `text/parameters` codecs
 - `av_cast/android/` — Android `jni_zero` bindings (`MiracastSink.java`, `miracast_sink_jni.cc`)
-- `av_cast/examples/linux/` — Interactive Linux CLI (`miracast_sink_cli`) with `--dump-ts` and `--direct`
-- `av_cast/examples/android/` — Minimal Android demo APK (`MiracastSinkDemo.apk`)
+- `av_cast/examples/linux/` — Interactive Linux CLI (`miracast_sink_cli`) with GTK3 display window, PulseAudio/ALSA playback, `--dump-ts`, `--replay-ts`, and `--direct`
+- `av_cast/examples/android/ave_cast/` — Material 3 Android / Android TV app (`AveCast.apk`) supporting direct `SurfaceView` HW rendering and EGL `TextureRender` GPU rendering
+- `av_cast/examples/android/miracast_demo/` — Minimal Android demo APK (`MiracastSinkDemo.apk`)
 
 ## Building & Testing
 
@@ -46,7 +59,9 @@ mkdir -p out/Debug_arm64_avcast
 printf 'target_os = "android"\ntarget_cpu = "arm64"\n' > out/Debug_arm64_avcast/args.gn
 ./buildtools/linux64/gn gen out/Debug_arm64_avcast --root-target="//av_cast:default"
 autoninja -C out/Debug_arm64_avcast av_cast:default
-# APK output: out/Debug_arm64_avcast/apks/MiracastSinkDemo.apk
+# APK outputs:
+#   out/Debug_arm64_avcast/apks/AveCast.apk
+#   out/Debug_arm64_avcast/apks/MiracastSinkDemo.apk
 ```
 
 ## Verification Scope
