@@ -56,6 +56,7 @@ public class MainActivity extends AppCompatActivity {
 
   private int activeTab = TAB_MIRACAST;
   private boolean resumed;
+  private boolean launchingCastActivity;
   private boolean miracastLaunchedForCurrentSession;
   private boolean airplayLaunchedForCurrentSession;
   private boolean pendingStartListenAfterPermission;
@@ -192,18 +193,25 @@ public class MainActivity extends AppCompatActivity {
   protected void onResume() {
     super.onResume();
     resumed = true;
+    launchingCastActivity = false;
     navigation
         .getMenu()
         .findItem(activeTab == TAB_AIRPLAY ? R.id.navAirPlay : R.id.navMiracast)
         .setChecked(true);
 
-    MiracastSinkManager miracast = MiracastSinkManager.getInstance();
-    if (miracast.hasWifiDirectPermissions() && miracast.isAutoListenEnabled()) {
-      miracast.ensureListening();
-    }
-    AirPlaySinkManager airplay = AirPlaySinkManager.getInstance();
-    if (airplay.isAutoListenEnabled()) {
-      airplay.ensureListening();
+    // Ensure only the active protocol tab can listen at a time.
+    if (activeTab == TAB_AIRPLAY) {
+      MiracastSinkManager.getInstance().stopListening();
+      AirPlaySinkManager airplay = AirPlaySinkManager.getInstance();
+      if (airplay.isAutoListenEnabled()) {
+        airplay.ensureListening();
+      }
+    } else {
+      AirPlaySinkManager.getInstance().stopListening();
+      MiracastSinkManager miracast = MiracastSinkManager.getInstance();
+      if (miracast.hasWifiDirectPermissions() && miracast.isAutoListenEnabled()) {
+        miracast.ensureListening();
+      }
     }
     renderActiveTab();
   }
@@ -218,6 +226,16 @@ public class MainActivity extends AppCompatActivity {
   protected void onStop() {
     MiracastSinkManager.getInstance().removeListener(miracastListener);
     AirPlaySinkManager.getInstance().removeListener(airplayListener);
+    // Stop both listeners whenever leaving MainActivity (e.g. Home/desktop,
+    // task switch, Settings), except when handing off to CastActivity for an
+    // active streaming session.
+    if (!isChangingConfigurations() && !launchingCastActivity) {
+      pendingStartListenAfterPermission = false;
+      miracastLaunchedForCurrentSession = false;
+      airplayLaunchedForCurrentSession = false;
+      MiracastSinkManager.getInstance().stopListening();
+      AirPlaySinkManager.getInstance().stopListening();
+    }
     super.onStop();
   }
 
@@ -231,11 +249,26 @@ public class MainActivity extends AppCompatActivity {
             return false;
           }
           if (id == R.id.navAirPlay) {
-            activeTab = TAB_AIRPLAY;
+            if (activeTab != TAB_AIRPLAY) {
+              activeTab = TAB_AIRPLAY;
+              pendingStartListenAfterPermission = false;
+              MiracastSinkManager.getInstance().stopListening();
+              AirPlaySinkManager airplay = AirPlaySinkManager.getInstance();
+              if (airplay.isAutoListenEnabled()) {
+                airplay.ensureListening();
+              }
+            }
             renderActiveTab();
             return true;
           }
-          activeTab = TAB_MIRACAST;
+          if (activeTab != TAB_MIRACAST) {
+            activeTab = TAB_MIRACAST;
+            AirPlaySinkManager.getInstance().stopListening();
+            MiracastSinkManager miracast = MiracastSinkManager.getInstance();
+            if (miracast.hasWifiDirectPermissions() && miracast.isAutoListenEnabled()) {
+              miracast.ensureListening();
+            }
+          }
           renderActiveTab();
           return true;
         });
@@ -467,6 +500,7 @@ public class MainActivity extends AppCompatActivity {
   }
 
   private void launchCastActivity(int mode) {
+    launchingCastActivity = true;
     Intent intent = new Intent(this, CastActivity.class);
     intent.putExtra(CastActivity.EXTRA_MODE, mode);
     intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);

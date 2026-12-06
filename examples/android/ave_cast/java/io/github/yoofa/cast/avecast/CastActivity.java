@@ -236,6 +236,16 @@ public class CastActivity extends AppCompatActivity implements SurfaceHolder.Cal
     } else {
       MiracastSinkManager.getInstance().removeListener(miracastListener);
     }
+    // If the user leaves CastActivity to Home/desktop (not finishing back to
+    // MainActivity and not rotating), tear down playback and stop listeners so
+    // Wi-Fi P2P / mDNS do not remain active in the background.
+    if (!closing && !isFinishing() && !isChangingConfigurations()) {
+      closing = true;
+      detachSurface();
+      MiracastSinkManager.getInstance().stopListening();
+      AirPlaySinkManager.getInstance().stopListening();
+      finish();
+    }
     super.onStop();
   }
 

@@ -406,6 +406,18 @@ status_t AirPlaySink::StartMdnsAdvertising() {
             << "AirPlaySink mDNS registration failed for " << info.service_type
             << " err=" << static_cast<int>(err);
       };
+  airplay_cbs.on_unregistered =
+      [](const base::net::mdns::MdnsServiceInfo& info) {
+        AVE_LOG(LS_INFO) << "AirPlaySink mDNS unregistered "
+                         << info.service_name << "." << info.service_type;
+      };
+  airplay_cbs.on_unregistration_failed =
+      [](const base::net::mdns::MdnsServiceInfo& info,
+         base::net::mdns::MdnsError err) {
+        AVE_LOG(LS_WARNING)
+            << "AirPlaySink mDNS unregistration failed for "
+            << info.service_type << " err=" << static_cast<int>(err);
+      };
 
   const auto ap_err = mdns_manager_->RegisterService(
       std::move(airplay_info), std::move(airplay_cbs), &airplay_reg_);
@@ -436,6 +448,17 @@ status_t AirPlaySink::StartMdnsAdvertising() {
         AVE_LOG(LS_WARNING)
             << "AirPlaySink mDNS registration failed for " << info.service_type
             << " err=" << static_cast<int>(err);
+      };
+  raop_cbs.on_unregistered = [](const base::net::mdns::MdnsServiceInfo& info) {
+    AVE_LOG(LS_INFO) << "AirPlaySink mDNS unregistered " << info.service_name
+                     << "." << info.service_type;
+  };
+  raop_cbs.on_unregistration_failed =
+      [](const base::net::mdns::MdnsServiceInfo& info,
+         base::net::mdns::MdnsError err) {
+        AVE_LOG(LS_WARNING)
+            << "AirPlaySink mDNS unregistration failed for "
+            << info.service_type << " err=" << static_cast<int>(err);
       };
 
   const auto raop_err = mdns_manager_->RegisterService(

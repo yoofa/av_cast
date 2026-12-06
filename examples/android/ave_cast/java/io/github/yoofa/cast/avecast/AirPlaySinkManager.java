@@ -80,10 +80,6 @@ public final class AirPlaySinkManager implements AirPlaySink.Listener {
     }
 
     createAndInitSink(initName, initPort, initFreerun);
-
-    if (isAutoListenEnabled()) {
-      ensureListening();
-    }
   }
 
   public boolean isAutoListenEnabled() {
@@ -245,7 +241,7 @@ public final class AirPlaySinkManager implements AirPlaySink.Listener {
   public void reconfigure(@NonNull String newDeviceName, int newServerPort) {
     AirPlaySink oldSink;
     boolean freerun;
-    boolean resumeListen = listeningDesired || isAutoListenEnabled();
+    boolean resumeListen = listeningDesired;
     synchronized (stateLock) {
       if (newDeviceName.equals(deviceName) && newServerPort == serverPort) {
         return;

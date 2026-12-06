@@ -36,13 +36,7 @@ public class SettingsActivity extends AppCompatActivity {
     MaterialSwitch switchAutoListen = findViewById(R.id.switchAutoListen);
     switchAutoListen.setChecked(settings.isAutoListen());
     switchAutoListen.setOnCheckedChangeListener(
-        (buttonView, enabled) -> {
-          settings.setAutoListen(enabled);
-          if (enabled) {
-            MiracastSinkManager.getInstance().ensureListening();
-            AirPlaySinkManager.getInstance().ensureListening();
-          }
-        });
+        (buttonView, enabled) -> settings.setAutoListen(enabled));
 
     MaterialSwitch switchFreerun = findViewById(R.id.switchFreerun);
     switchFreerun.setChecked(settings.isFreerun());

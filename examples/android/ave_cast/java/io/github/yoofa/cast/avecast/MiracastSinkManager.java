@@ -89,10 +89,6 @@ public final class MiracastSinkManager implements MiracastSink.Listener {
     }
 
     createAndInitSink(initName, initPort, initFreerun);
-
-    if (hasWifiDirectPermissions() && isAutoListenEnabled()) {
-      ensureListening();
-    }
   }
 
   public boolean hasWifiDirectPermissions() {
@@ -231,7 +227,7 @@ public final class MiracastSinkManager implements MiracastSink.Listener {
   public void reconfigure(@NonNull String newDeviceName, int newRtpPort) {
     MiracastSink oldSink;
     boolean freerun;
-    boolean resumeListen = listeningDesired || isAutoListenEnabled();
+    boolean resumeListen = listeningDesired;
     synchronized (stateLock) {
       if (newDeviceName.equals(deviceName) && newRtpPort == rtpPort) {
         return;
