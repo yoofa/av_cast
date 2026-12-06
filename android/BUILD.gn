@@ -6,9 +6,20 @@ if (is_android) {
 
   group("android") {
     deps = [
+      ":airplay_android_java",
+      ":airplay_android_jni",
       ":miracast_android_java",
       ":miracast_android_jni",
     ]
+  }
+
+  ave_library("cast_android_common") {
+    visibility = [ ":*" ]
+    sources = [
+      "jni/cast_io_thread.cc",
+      "jni/cast_io_thread.h",
+    ]
+    deps = [ "//base/net" ]
   }
 
   generate_jni("generated_miracast_jni") {
@@ -39,12 +50,52 @@ if (is_android) {
       "jni/miracast_sink_jni.h",
     ]
     deps = [
+      ":cast_android_common",
       ":generated_miracast_jni",
       "//av_cast/miracast",
       "//base:logging",
       "//base:utils",
       "//base/android:ave_jni",
       "//base/net/wifi_p2p",
+      "//media/audio:audio_device",
+      "//media/codec:default_codec_factory",
+      "//media/codec/android:android_ndk_media_codec",
+      "//media/video:video_render",
+      "//third_party/jni_zero",
+    ]
+    libs = [ "android" ]
+  }
+
+  generate_jni("generated_airplay_jni") {
+    sources = [ "java/io/github/yoofa/cast/airplay/AirPlaySink.java" ]
+    namespace = "ave::jni"
+  }
+
+  ave_android_library("airplay_android_java") {
+    visibility = [ "*" ]
+    sources = [ "java/io/github/yoofa/cast/airplay/AirPlaySink.java" ]
+    deps = [
+      ":generated_airplay_jni_java",
+      "//base/android:ave_base_java",
+      "//media/android:ave_media_java",
+      "//third_party/androidx:androidx_annotation_annotation_java",
+      "//third_party/jni_zero:jni_zero_java",
+    ]
+  }
+
+  ave_library("airplay_android_jni") {
+    visibility = [ "*" ]
+    sources = [
+      "jni/airplay_sink_jni.cc",
+      "jni/airplay_sink_jni.h",
+    ]
+    deps = [
+      ":cast_android_common",
+      ":generated_airplay_jni",
+      "//av_cast/airplay",
+      "//base:logging",
+      "//base:utils",
+      "//base/android:ave_jni",
       "//media/audio:audio_device",
       "//media/codec:default_codec_factory",
       "//media/codec/android:android_ndk_media_codec",

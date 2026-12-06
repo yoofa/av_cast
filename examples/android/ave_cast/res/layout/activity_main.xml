@@ -59,6 +59,7 @@
                         android:orientation="vertical">
 
                         <TextView
+                            android:id="@+id/tvHeaderTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/miracast_title"
@@ -67,6 +68,7 @@
                             android:textStyle="bold" />
 
                         <TextView
+                            android:id="@+id/tvHeaderSubtitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
@@ -173,6 +175,14 @@
                                 android:textColor="?attr/colorOnSurface"
                                 android:textStyle="bold" />
                         </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchAirPlayListen"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:contentDescription="@string/airplay_listen_switch"
+                            android:visibility="gone" />
                     </LinearLayout>
 
                     <com.google.android.material.divider.MaterialDivider
@@ -247,6 +257,15 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/action_direct_connect" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnAirPlayDisconnect"
+                            style="@style/AveCastTonalControl"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/cast_disconnect"
+                            android:visibility="gone"
+                            app:icon="@drawable/ic_stop" />
                     </LinearLayout>
                 </LinearLayout>
 

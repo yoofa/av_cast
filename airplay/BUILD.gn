@@ -1,0 +1,91 @@
+import("//base/build/ave.gni")
+
+ave_library("airplay") {
+  visibility = [ "*" ]
+  sources = [
+    "airplay_capabilities.cc",
+    "airplay_capabilities.h",
+    "airplay_config.h",
+    "airplay_observer.h",
+    "airplay_pipeline.cc",
+    "airplay_pipeline.h",
+    "airplay_server.cc",
+    "airplay_server.h",
+    "airplay_session.cc",
+    "airplay_session.h",
+    "airplay_sink.cc",
+    "airplay_sink.h",
+    "audio/airplay_audio_receiver.cc",
+    "audio/airplay_audio_receiver.h",
+    "audio/raop_control.cc",
+    "audio/raop_control.h",
+    "auth/airplay_crypto.cc",
+    "auth/airplay_crypto.h",
+    "auth/airplay_pairing.cc",
+    "auth/airplay_pairing.h",
+    "plist.cc",
+    "plist.h",
+    "timing/airplay_timing.cc",
+    "timing/airplay_timing.h",
+    "video/airplay_video_receiver.cc",
+    "video/airplay_video_receiver.h",
+    "video/mirror_packet.h",
+    "video/mirror_packet_parser.cc",
+  ]
+
+  deps = [
+    "//base:logging",
+    "//base:task_util",
+    "//base:utils",
+    "//base/net",
+    "//base/net:async_socket",
+    "//base/net:mdns",
+    "//media/audio:audio_channel_layout",
+    "//media/audio:audio_device_base",
+    "//media/codec:codec_buffer",
+    "//media/codec:codec_interface",
+    "//media/foundation:media_defs",
+    "//media/foundation:media_frame",
+    "//media/foundation:media_meta",
+    "//media/video:video_render",
+    "//third_party/openssl:libcrypto_static",
+    "//third_party/playfair",
+  ]
+}
+
+if (is_linux && !is_android) {
+  ave_source_set("airplay_unittests_source") {
+    testonly = true
+    visibility = [ "*" ]
+    sources = [
+      "tests/airplay_auth_test.cc",
+      "tests/airplay_session_test.cc",
+      "tests/mirror_packet_parser_test.cc",
+      "tests/plist_test.cc",
+    ]
+    deps = [
+      ":airplay",
+      "//base:logging",
+      "//base:task_util",
+      "//base:utils",
+      "//base/net",
+      "//base/net:async_socket",
+      "//media/audio:audio_device_base",
+      "//media/codec:codec_buffer",
+      "//media/codec:codec_interface",
+      "//media/foundation:media_defs",
+      "//media/video:video_render",
+      "//test:test_support",
+    ]
+  }
+
+  ave_executable("airplay_unittests") {
+    testonly = true
+    visibility = [ "*" ]
+    deps = [
+      ":airplay_unittests_source",
+      "//test:test_main",
+      "//test:test_support",
+    ]
+  }
+}

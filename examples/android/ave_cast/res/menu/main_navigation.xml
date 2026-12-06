@@ -4,6 +4,10 @@
         android:icon="@drawable/ic_miracast"
         android:title="@string/nav_miracast" />
     <item
+        android:id="@+id/navAirPlay"
+        android:icon="@drawable/ic_airplay"
+        android:title="@string/nav_airplay" />
+    <item
         android:id="@+id/navSettings"
         android:icon="@drawable/ic_settings"
         android:title="@string/nav_settings" />

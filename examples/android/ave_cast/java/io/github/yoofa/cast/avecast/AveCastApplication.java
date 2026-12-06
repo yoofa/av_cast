@@ -14,5 +14,6 @@ public class AveCastApplication extends Application {
     super.onCreate();
     ContextUtils.initialize(getApplicationContext());
     MiracastSinkManager.getInstance().init(this);
+    AirPlaySinkManager.getInstance().init(this);
   }
 }

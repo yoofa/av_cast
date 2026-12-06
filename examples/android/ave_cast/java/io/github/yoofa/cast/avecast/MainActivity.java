@@ -16,6 +16,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.navigation.NavigationBarView;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import io.github.yoofa.cast.miracast.MiracastPeer;
@@ -23,15 +24,20 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Main AVE Cast shell with a left navigation rail (Miracast + Settings).
+ * Main AVE Cast shell with a left navigation rail (Miracast, AirPlay, Settings).
  *
- * <p>Displays the Miracast Sink waiting state by default and transitions automatically to {@link
- * CastActivity} once a Miracast session finishes negotiating and enters streaming playback.
+ * <p>Displays either the Miracast Sink or AirPlay Receiver control card depending on the selected
+ * rail item, and transitions automatically to {@link CastActivity} once either protocol starts a
+ * streaming session.
  */
-public class MainActivity extends AppCompatActivity implements MiracastSinkManager.Listener {
+public class MainActivity extends AppCompatActivity {
   private static final int PERMISSION_REQUEST_CODE = 3001;
+  private static final int TAB_MIRACAST = 0;
+  private static final int TAB_AIRPLAY = 1;
 
   private NavigationBarView navigation;
+  private TextView tvHeaderTitle;
+  private TextView tvHeaderSubtitle;
   private TextView tvStateBadge;
   private TextView tvDeviceName;
   private TextView tvStatusHeadline;
@@ -40,14 +46,88 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
   private ImageView ivStatusIcon;
   private LinearProgressIndicator progressConnecting;
   private View permissionBanner;
+  private MaterialSwitch switchAirPlayListen;
   private MaterialButton btnOpenCast;
   private MaterialButton btnToggleListen;
+  private MaterialButton btnDirectConnect;
+  private MaterialButton btnAirPlayDisconnect;
   private View peersSection;
   private LinearLayout peersContainer;
 
+  private int activeTab = TAB_MIRACAST;
   private boolean resumed;
-  private boolean castLaunchedForCurrentSession;
+  private boolean miracastLaunchedForCurrentSession;
+  private boolean airplayLaunchedForCurrentSession;
   private boolean pendingStartListenAfterPermission;
+  private boolean updatingAirPlaySwitch;
+  private List<MiracastPeer> cachedPeers = new ArrayList<>();
+
+  private final MiracastSinkManager.Listener miracastListener =
+      new MiracastSinkManager.Listener() {
+        @Override
+        public void onStateChanged(@NonNull String state) {
+          if (activeTab == TAB_MIRACAST) {
+            renderMiracastState(state);
+          }
+          if ("RTSP_NEGOTIATING".equals(state) || "STREAMING".equals(state)) {
+            if (resumed && !miracastLaunchedForCurrentSession) {
+              miracastLaunchedForCurrentSession = true;
+              launchCastActivity(CastActivity.MODE_MIRACAST);
+            }
+          } else if (!"PAUSED".equals(state)) {
+            miracastLaunchedForCurrentSession = false;
+          }
+        }
+
+        @Override
+        public void onPeersChanged(@NonNull List<MiracastPeer> peers) {
+          cachedPeers = new ArrayList<>(peers);
+          if (activeTab == TAB_MIRACAST) {
+            renderPeers(cachedPeers);
+          }
+        }
+
+        @Override
+        public void onError(int errorCode, @NonNull String detail) {
+          if (activeTab == TAB_MIRACAST && !detail.isEmpty()) {
+            tvLastError.setText(detail + " (" + errorCode + ")");
+            tvLastError.setVisibility(View.VISIBLE);
+          }
+        }
+      };
+
+  private final AirPlaySinkManager.Listener airplayListener =
+      new AirPlaySinkManager.Listener() {
+        @Override
+        public void onStateChanged(@NonNull String state) {
+          if (activeTab == TAB_AIRPLAY) {
+            renderAirPlayState(state);
+          }
+          if ("NEGOTIATING".equals(state) || "STREAMING".equals(state)) {
+            if (resumed && !airplayLaunchedForCurrentSession) {
+              airplayLaunchedForCurrentSession = true;
+              launchCastActivity(CastActivity.MODE_AIRPLAY);
+            }
+          } else if (!"PAUSED".equals(state)) {
+            airplayLaunchedForCurrentSession = false;
+          }
+        }
+
+        @Override
+        public void onClientChanged(@NonNull String clientSummary) {
+          if (activeTab == TAB_AIRPLAY) {
+            renderAirPlayState(AirPlaySinkManager.getInstance().getCurrentState());
+          }
+        }
+
+        @Override
+        public void onError(int errorCode, @NonNull String detail) {
+          if (activeTab == TAB_AIRPLAY && !detail.isEmpty()) {
+            tvLastError.setText(detail + " (" + errorCode + ")");
+            tvLastError.setVisibility(View.VISIBLE);
+          }
+        }
+      };
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -55,6 +135,8 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
     setContentView(R.layout.activity_main);
 
     navigation = findViewById(R.id.mainNavigation);
+    tvHeaderTitle = findViewById(R.id.tvHeaderTitle);
+    tvHeaderSubtitle = findViewById(R.id.tvHeaderSubtitle);
     tvStateBadge = findViewById(R.id.tvStateBadge);
     tvDeviceName = findViewById(R.id.tvDeviceName);
     tvStatusHeadline = findViewById(R.id.tvStatusHeadline);
@@ -63,17 +145,38 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
     ivStatusIcon = findViewById(R.id.ivStatusIcon);
     progressConnecting = findViewById(R.id.progressConnecting);
     permissionBanner = findViewById(R.id.permissionBanner);
+    switchAirPlayListen = findViewById(R.id.switchAirPlayListen);
     btnOpenCast = findViewById(R.id.btnOpenCast);
     btnToggleListen = findViewById(R.id.btnToggleListen);
+    btnDirectConnect = findViewById(R.id.btnDirectConnect);
+    btnAirPlayDisconnect = findViewById(R.id.btnAirPlayDisconnect);
     peersSection = findViewById(R.id.peersSection);
     peersContainer = findViewById(R.id.peersContainer);
 
     setupNavigation();
 
     findViewById(R.id.btnGrantPermission).setOnClickListener(v -> requestWifiDirectPermissions());
-    btnToggleListen.setOnClickListener(v -> toggleListen());
-    findViewById(R.id.btnDirectConnect).setOnClickListener(v -> showDirectConnectDialog());
-    btnOpenCast.setOnClickListener(v -> launchCastActivity());
+    btnToggleListen.setOnClickListener(v -> toggleMiracastListen());
+    btnDirectConnect.setOnClickListener(v -> showDirectConnectDialog());
+    btnAirPlayDisconnect.setOnClickListener(v -> AirPlaySinkManager.getInstance().disconnect());
+    btnOpenCast.setOnClickListener(
+        v ->
+            launchCastActivity(
+                activeTab == TAB_AIRPLAY
+                    ? CastActivity.MODE_AIRPLAY
+                    : CastActivity.MODE_MIRACAST));
+
+    switchAirPlayListen.setOnCheckedChangeListener(
+        (buttonView, isChecked) -> {
+          if (updatingAirPlaySwitch) {
+            return;
+          }
+          if (isChecked) {
+            AirPlaySinkManager.getInstance().startListening();
+          } else {
+            AirPlaySinkManager.getInstance().stopListening();
+          }
+        });
 
     requestWifiDirectPermissionsIfNeeded();
   }
@@ -81,22 +184,28 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
   @Override
   protected void onStart() {
     super.onStart();
-    MiracastSinkManager.getInstance().addListener(this);
+    MiracastSinkManager.getInstance().addListener(miracastListener);
+    AirPlaySinkManager.getInstance().addListener(airplayListener);
   }
 
   @Override
   protected void onResume() {
     super.onResume();
     resumed = true;
-    navigation.getMenu().findItem(R.id.navMiracast).setChecked(true);
-    tvDeviceName.setText(MiracastSinkManager.getInstance().getDeviceName());
-    updatePermissionBanner();
+    navigation
+        .getMenu()
+        .findItem(activeTab == TAB_AIRPLAY ? R.id.navAirPlay : R.id.navMiracast)
+        .setChecked(true);
 
-    MiracastSinkManager manager = MiracastSinkManager.getInstance();
-    if (manager.hasWifiDirectPermissions() && manager.isAutoListenEnabled()) {
-      manager.ensureListening();
+    MiracastSinkManager miracast = MiracastSinkManager.getInstance();
+    if (miracast.hasWifiDirectPermissions() && miracast.isAutoListenEnabled()) {
+      miracast.ensureListening();
     }
-    renderState(manager.getCurrentState());
+    AirPlaySinkManager airplay = AirPlaySinkManager.getInstance();
+    if (airplay.isAutoListenEnabled()) {
+      airplay.ensureListening();
+    }
+    renderActiveTab();
   }
 
   @Override
@@ -107,7 +216,8 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
 
   @Override
   protected void onStop() {
-    MiracastSinkManager.getInstance().removeListener(this);
+    MiracastSinkManager.getInstance().removeListener(miracastListener);
+    AirPlaySinkManager.getInstance().removeListener(airplayListener);
     super.onStop();
   }
 
@@ -115,12 +225,43 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
     navigation.setSelectedItemId(R.id.navMiracast);
     navigation.setOnItemSelectedListener(
         item -> {
-          if (item.getItemId() == R.id.navSettings) {
+          int id = item.getItemId();
+          if (id == R.id.navSettings) {
             startActivity(new Intent(this, SettingsActivity.class));
             return false;
           }
+          if (id == R.id.navAirPlay) {
+            activeTab = TAB_AIRPLAY;
+            renderActiveTab();
+            return true;
+          }
+          activeTab = TAB_MIRACAST;
+          renderActiveTab();
           return true;
         });
+  }
+
+  private void renderActiveTab() {
+    if (activeTab == TAB_AIRPLAY) {
+      tvHeaderTitle.setText(R.string.airplay_title);
+      tvHeaderSubtitle.setText(R.string.airplay_subtitle);
+      permissionBanner.setVisibility(View.GONE);
+      peersSection.setVisibility(View.GONE);
+      btnToggleListen.setVisibility(View.GONE);
+      btnDirectConnect.setVisibility(View.GONE);
+      switchAirPlayListen.setVisibility(View.VISIBLE);
+      renderAirPlayState(AirPlaySinkManager.getInstance().getCurrentState());
+    } else {
+      tvHeaderTitle.setText(R.string.miracast_title);
+      tvHeaderSubtitle.setText(R.string.miracast_subtitle);
+      switchAirPlayListen.setVisibility(View.GONE);
+      btnAirPlayDisconnect.setVisibility(View.GONE);
+      btnToggleListen.setVisibility(View.VISIBLE);
+      btnDirectConnect.setVisibility(View.VISIBLE);
+      updatePermissionBanner();
+      renderPeers(cachedPeers);
+      renderMiracastState(MiracastSinkManager.getInstance().getCurrentState());
+    }
   }
 
   private void requestWifiDirectPermissionsIfNeeded() {
@@ -148,6 +289,10 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
   }
 
   private void updatePermissionBanner() {
+    if (activeTab != TAB_MIRACAST) {
+      permissionBanner.setVisibility(View.GONE);
+      return;
+    }
     boolean granted = MiracastSinkManager.getInstance().hasWifiDirectPermissions();
     permissionBanner.setVisibility(granted ? View.GONE : View.VISIBLE);
   }
@@ -167,21 +312,7 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
     }
   }
 
-  @Override
-  public void onStateChanged(@NonNull String state) {
-    renderState(state);
-    if ("RTSP_NEGOTIATING".equals(state) || "STREAMING".equals(state)) {
-      if (resumed && !castLaunchedForCurrentSession) {
-        castLaunchedForCurrentSession = true;
-        launchCastActivity();
-      }
-    } else if (!"PAUSED".equals(state)) {
-      castLaunchedForCurrentSession = false;
-    }
-  }
-
-  @Override
-  public void onPeersChanged(@NonNull List<MiracastPeer> peers) {
+  private void renderPeers(@NonNull List<MiracastPeer> peers) {
     peersContainer.removeAllViews();
     List<MiracastPeer> wfdSources = new ArrayList<>();
     for (MiracastPeer peer : peers) {
@@ -189,7 +320,7 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
         wfdSources.add(peer);
       }
     }
-    if (wfdSources.isEmpty()) {
+    if (wfdSources.isEmpty() || activeTab != TAB_MIRACAST) {
       peersSection.setVisibility(View.GONE);
       return;
     }
@@ -207,15 +338,7 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
     }
   }
 
-  @Override
-  public void onError(int errorCode, @NonNull String detail) {
-    if (!detail.isEmpty()) {
-      tvLastError.setText(detail + " (" + errorCode + ")");
-      tvLastError.setVisibility(View.VISIBLE);
-    }
-  }
-
-  private void renderState(@NonNull String state) {
+  private void renderMiracastState(@NonNull String state) {
     tvStateBadge.setText(state);
     tvDeviceName.setText(MiracastSinkManager.getInstance().getDeviceName());
 
@@ -267,7 +390,68 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
     }
   }
 
-  private void toggleListen() {
+  private void renderAirPlayState(@NonNull String state) {
+    AirPlaySinkManager manager = AirPlaySinkManager.getInstance();
+    tvStateBadge.setText(state);
+    tvDeviceName.setText(manager.getDeviceName());
+
+    boolean busy = "PAIRING".equals(state) || "NEGOTIATING".equals(state);
+    boolean streaming = manager.isSessionActiveState(state);
+    boolean listening = manager.isListeningOrActive(state);
+
+    updatingAirPlaySwitch = true;
+    switchAirPlayListen.setChecked(listening);
+    updatingAirPlaySwitch = false;
+
+    progressConnecting.setVisibility(busy ? View.VISIBLE : View.GONE);
+    btnOpenCast.setVisibility(streaming ? View.VISIBLE : View.GONE);
+    btnAirPlayDisconnect.setVisibility(streaming || busy ? View.VISIBLE : View.GONE);
+
+    if ("ADVERTISING".equals(state)) {
+      tvStateBadge.setTextColor(ContextCompat.getColor(this, R.color.cast_ready));
+      ivStatusIcon.setImageResource(R.drawable.ic_airplay);
+      tvStatusHeadline.setText(R.string.airplay_waiting_title);
+      tvStatusHint.setText(
+          getString(R.string.airplay_waiting_hint) + " (Port " + manager.getServerPort() + ")");
+      tvLastError.setVisibility(View.GONE);
+    } else if ("PAIRING".equals(state)) {
+      tvStateBadge.setTextColor(ContextCompat.getColor(this, R.color.cast_busy));
+      ivStatusIcon.setImageResource(R.drawable.ic_airplay);
+      tvStatusHeadline.setText(R.string.airplay_pairing_title);
+      tvStatusHint.setText(R.string.airplay_pairing_hint);
+    } else if ("NEGOTIATING".equals(state)) {
+      tvStateBadge.setTextColor(ContextCompat.getColor(this, R.color.cast_busy));
+      ivStatusIcon.setImageResource(R.drawable.ic_cast_connected);
+      tvStatusHeadline.setText(R.string.airplay_negotiating_title);
+      tvStatusHint.setText(R.string.airplay_negotiating_hint);
+    } else if (streaming) {
+      tvStateBadge.setTextColor(ContextCompat.getColor(this, R.color.cast_ready));
+      ivStatusIcon.setImageResource(R.drawable.ic_cast_connected);
+      String client = manager.getClientSummary();
+      tvStatusHeadline.setText(
+          client.isEmpty() ? getString(R.string.airplay_streaming_title) : client);
+      tvStatusHint.setText(R.string.airplay_streaming_hint);
+      tvLastError.setVisibility(View.GONE);
+    } else if ("ERROR".equals(state)) {
+      tvStateBadge.setTextColor(ContextCompat.getColor(this, R.color.cast_error));
+      ivStatusIcon.setImageResource(R.drawable.ic_airplay);
+      tvStatusHeadline.setText(R.string.airplay_error_title);
+      tvStatusHint.setText(R.string.airplay_error_hint);
+      String err = manager.getLastErrorDetail();
+      if (!err.isEmpty()) {
+        tvLastError.setText(err);
+        tvLastError.setVisibility(View.VISIBLE);
+      }
+    } else {
+      tvStateBadge.setTextColor(ContextCompat.getColor(this, R.color.cast_muted));
+      ivStatusIcon.setImageResource(R.drawable.ic_airplay);
+      tvStatusHeadline.setText(R.string.airplay_idle_title);
+      tvStatusHint.setText(R.string.airplay_idle_hint);
+      tvLastError.setVisibility(View.GONE);
+    }
+  }
+
+  private void toggleMiracastListen() {
     MiracastSinkManager manager = MiracastSinkManager.getInstance();
     if (manager.isListeningOrActive(manager.getCurrentState())) {
       pendingStartListenAfterPermission = false;
@@ -282,8 +466,9 @@ public class MainActivity extends AppCompatActivity implements MiracastSinkManag
     manager.startListening();
   }
 
-  private void launchCastActivity() {
+  private void launchCastActivity(int mode) {
     Intent intent = new Intent(this, CastActivity.class);
+    intent.putExtra(CastActivity.EXTRA_MODE, mode);
     intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
     startActivity(intent);
   }

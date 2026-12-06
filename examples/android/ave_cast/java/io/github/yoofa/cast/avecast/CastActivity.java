@@ -27,14 +27,17 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Full-screen immersive Miracast playback Activity.
+ * Full-screen immersive playback Activity shared by Miracast and AirPlay Screen Mirroring.
  *
- * <p>Attaches its {@link SurfaceView} to the shared {@link MiracastSinkManager} singleton for
- * zero-copy hardware decoding via AndroidNdkMediaCodec, and exits automatically back to {@link
- * MainActivity} when the phone disconnects or an error occurs.
+ * <p>Attaches its {@link SurfaceView} (or GPU {@link SurfaceTextureGlRenderer}) to the active
+ * protocol manager for hardware decoding via AndroidNdkMediaCodec, and exits automatically back to
+ * {@link MainActivity} when the source disconnects or an error occurs.
  */
-public class CastActivity extends AppCompatActivity
-    implements MiracastSinkManager.Listener, SurfaceHolder.Callback {
+public class CastActivity extends AppCompatActivity implements SurfaceHolder.Callback {
+  public static final String EXTRA_MODE = "cast_mode";
+  public static final int MODE_MIRACAST = 0;
+  public static final int MODE_AIRPLAY = 1;
+
   private static final String TAG = "CastActivity";
   private static final long OVERLAY_AUTO_HIDE_MS = 4000L;
   private static final long STATS_POLL_INTERVAL_MS = 1000L;
@@ -47,9 +50,12 @@ public class CastActivity extends AppCompatActivity
   private TextView castStatusPill;
   private View topBar;
   private View bottomBar;
+  private TextView tvCastTitle;
   private TextView tvCastParams;
   private TextView tvCastStats;
+  private View btnCastIdr;
 
+  private int mode = MODE_MIRACAST;
   private boolean overlayVisible = true;
   private boolean closing;
   private boolean useTextureRender;
@@ -57,6 +63,79 @@ public class CastActivity extends AppCompatActivity
   private int videoHeight;
   @Nullable private Surface attachedOutputSurface;
   @Nullable private SurfaceTextureGlRenderer glRenderer;
+
+  private final MiracastSinkManager.Listener miracastListener =
+      new MiracastSinkManager.Listener() {
+        @Override
+        public void onStateChanged(@NonNull String state) {
+          if (closing || mode != MODE_MIRACAST) {
+            return;
+          }
+          if ("DISCOVERING".equals(state)
+              || "IDLE".equals(state)
+              || "ERROR".equals(state)
+              || "UNINITIALIZED".equals(state)) {
+            exitToWaitingScreen(true);
+          }
+        }
+
+        @Override
+        public void onParametersNegotiated(@NonNull String summary) {
+          if (mode == MODE_MIRACAST) {
+            applyNegotiatedParams(summary);
+          }
+        }
+
+        @Override
+        public void onError(int errorCode, @NonNull String detail) {
+          if (!closing && mode == MODE_MIRACAST) {
+            exitToWaitingScreen(true);
+          }
+        }
+      };
+
+  private final AirPlaySinkManager.Listener airplayListener =
+      new AirPlaySinkManager.Listener() {
+        @Override
+        public void onStateChanged(@NonNull String state) {
+          if (closing || mode != MODE_AIRPLAY) {
+            return;
+          }
+          if ("ADVERTISING".equals(state)
+              || "IDLE".equals(state)
+              || "ERROR".equals(state)
+              || "UNINITIALIZED".equals(state)) {
+            exitToWaitingScreen(true);
+          }
+        }
+
+        @Override
+        public void onClientChanged(@NonNull String clientSummary) {
+          if (mode == MODE_AIRPLAY) {
+            applyNegotiatedParams(AirPlaySinkManager.getInstance().getParametersSummary());
+          }
+        }
+
+        @Override
+        public void onVideoFormatChanged(int width, int height, @NonNull String mime) {
+          if (mode != MODE_AIRPLAY) {
+            return;
+          }
+          if (width > 0 && height > 0) {
+            videoWidth = width;
+            videoHeight = height;
+            updateSurfaceAspectRatio();
+          }
+          applyNegotiatedParams(AirPlaySinkManager.getInstance().getParametersSummary());
+        }
+
+        @Override
+        public void onError(int errorCode, @NonNull String detail) {
+          if (!closing && mode == MODE_AIRPLAY) {
+            exitToWaitingScreen(true);
+          }
+        }
+      };
 
   private final Runnable hideOverlayRunnable = () -> setOverlayVisible(false);
   private final Runnable statsPollRunnable =
@@ -66,7 +145,7 @@ public class CastActivity extends AppCompatActivity
           if (closing) {
             return;
           }
-          String stats = MiracastSinkManager.getInstance().getStatsSummary();
+          String stats = getActiveStatsSummary();
           tvCastStats.setText(stats);
           if (stats.contains("v=0/")) {
             castStatusPill.setVisibility(View.VISIBLE);
@@ -83,14 +162,21 @@ public class CastActivity extends AppCompatActivity
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     setContentView(R.layout.activity_cast);
     useTextureRender = new CastSettings(this).isTextureRender();
+    mode = getIntent().getIntExtra(EXTRA_MODE, MODE_MIRACAST);
 
     castRoot = findViewById(R.id.castRoot);
     surfaceView = findViewById(R.id.castSurfaceView);
     castStatusPill = findViewById(R.id.castStatusPill);
     topBar = findViewById(R.id.castTopBar);
     bottomBar = findViewById(R.id.castBottomBar);
+    tvCastTitle = findViewById(R.id.tvCastTitle);
     tvCastParams = findViewById(R.id.tvCastParams);
     tvCastStats = findViewById(R.id.tvCastStats);
+    btnCastIdr = findViewById(R.id.btnCastIdr);
+
+    tvCastTitle.setText(
+        mode == MODE_AIRPLAY ? R.string.cast_title_airplay : R.string.cast_title);
+    btnCastIdr.setVisibility(mode == MODE_MIRACAST ? View.VISIBLE : View.GONE);
 
     surfaceView.getHolder().addCallback(this);
     castRoot.setOnClickListener(v -> toggleOverlay());
@@ -100,12 +186,13 @@ public class CastActivity extends AppCompatActivity
 
     findViewById(R.id.btnCastBack).setOnClickListener(v -> disconnectAndExit());
     findViewById(R.id.btnCastDisconnect).setOnClickListener(v -> disconnectAndExit());
-    findViewById(R.id.btnCastIdr)
-        .setOnClickListener(
-            v -> {
-              MiracastSinkManager.getInstance().requestIdr();
-              scheduleOverlayAutoHide();
-            });
+    btnCastIdr.setOnClickListener(
+        v -> {
+          if (mode == MODE_MIRACAST) {
+            MiracastSinkManager.getInstance().requestIdr();
+          }
+          scheduleOverlayAutoHide();
+        });
     findViewById(R.id.btnCastInfo).setOnClickListener(v -> showStreamInfoDialog());
 
     getOnBackPressedDispatcher()
@@ -119,14 +206,18 @@ public class CastActivity extends AppCompatActivity
             });
 
     enterImmersiveMode();
-    applyNegotiatedParams(MiracastSinkManager.getInstance().getParametersSummary());
+    applyNegotiatedParams(getActiveParametersSummary());
     scheduleOverlayAutoHide();
   }
 
   @Override
   protected void onStart() {
     super.onStart();
-    MiracastSinkManager.getInstance().addListener(this);
+    if (mode == MODE_AIRPLAY) {
+      AirPlaySinkManager.getInstance().addListener(airplayListener);
+    } else {
+      MiracastSinkManager.getInstance().addListener(miracastListener);
+    }
     mainHandler.post(statsPollRunnable);
   }
 
@@ -140,7 +231,11 @@ public class CastActivity extends AppCompatActivity
   protected void onStop() {
     mainHandler.removeCallbacks(statsPollRunnable);
     mainHandler.removeCallbacks(hideOverlayRunnable);
-    MiracastSinkManager.getInstance().removeListener(this);
+    if (mode == MODE_AIRPLAY) {
+      AirPlaySinkManager.getInstance().removeListener(airplayListener);
+    } else {
+      MiracastSinkManager.getInstance().removeListener(miracastListener);
+    }
     super.onStop();
   }
 
@@ -194,6 +289,36 @@ public class CastActivity extends AppCompatActivity
     detachSurface();
   }
 
+  private void setActiveSurface(@Nullable Surface surface) {
+    if (mode == MODE_AIRPLAY) {
+      AirPlaySinkManager.getInstance().setSurface(surface);
+    } else {
+      MiracastSinkManager.getInstance().setSurface(surface);
+    }
+  }
+
+  @NonNull
+  private String getActiveParametersSummary() {
+    return mode == MODE_AIRPLAY
+        ? AirPlaySinkManager.getInstance().getParametersSummary()
+        : MiracastSinkManager.getInstance().getParametersSummary();
+  }
+
+  @NonNull
+  private String getActiveStatsSummary() {
+    return mode == MODE_AIRPLAY
+        ? AirPlaySinkManager.getInstance().getStatsSummary()
+        : MiracastSinkManager.getInstance().getStatsSummary();
+  }
+
+  private void disconnectActive() {
+    if (mode == MODE_AIRPLAY) {
+      AirPlaySinkManager.getInstance().disconnect();
+    } else {
+      MiracastSinkManager.getInstance().disconnect();
+    }
+  }
+
   private void attachSurface(@Nullable Surface outputSurface, int width, int height) {
     if (closing || outputSurface == null) {
       return;
@@ -213,13 +338,13 @@ public class CastActivity extends AppCompatActivity
       Surface producerSurface = renderer.start(outputSurface, width, height);
       if (producerSurface != null) {
         glRenderer = renderer;
-        MiracastSinkManager.getInstance().setSurface(producerSurface);
+        setActiveSurface(producerSurface);
         return;
       }
       Log.w(TAG, "TextureRender initialization failed; falling back to direct SurfaceView");
     }
 
-    MiracastSinkManager.getInstance().setSurface(outputSurface);
+    setActiveSurface(outputSurface);
   }
 
   private void detachSurface() {
@@ -228,35 +353,10 @@ public class CastActivity extends AppCompatActivity
     }
     attachedOutputSurface = null;
     // Detach producer surface from native MediaCodec before releasing EGL/SurfaceTexture.
-    MiracastSinkManager.getInstance().setSurface(null);
+    setActiveSurface(null);
     if (glRenderer != null) {
       glRenderer.release();
       glRenderer = null;
-    }
-  }
-
-  @Override
-  public void onStateChanged(@NonNull String state) {
-    if (closing) {
-      return;
-    }
-    if ("DISCOVERING".equals(state)
-        || "IDLE".equals(state)
-        || "ERROR".equals(state)
-        || "UNINITIALIZED".equals(state)) {
-      exitToWaitingScreen(true);
-    }
-  }
-
-  @Override
-  public void onParametersNegotiated(@NonNull String summary) {
-    applyNegotiatedParams(summary);
-  }
-
-  @Override
-  public void onError(int errorCode, @NonNull String detail) {
-    if (!closing) {
-      exitToWaitingScreen(true);
     }
   }
 
@@ -327,8 +427,8 @@ public class CastActivity extends AppCompatActivity
 
   private void showStreamInfoDialog() {
     mainHandler.removeCallbacks(hideOverlayRunnable);
-    String params = MiracastSinkManager.getInstance().getParametersSummary();
-    String stats = MiracastSinkManager.getInstance().getStatsSummary();
+    String params = getActiveParametersSummary();
+    String stats = getActiveStatsSummary();
     String renderMode =
         glRenderer != null ? "Render: TextureRender (GPU)" : "Render: SurfaceView (HW Direct)";
     String message =
@@ -347,7 +447,7 @@ public class CastActivity extends AppCompatActivity
     }
     closing = true;
     detachSurface();
-    MiracastSinkManager.getInstance().disconnect();
+    disconnectActive();
     finish();
   }
 
@@ -358,7 +458,13 @@ public class CastActivity extends AppCompatActivity
     closing = true;
     detachSurface();
     if (showToast) {
-      Toast.makeText(this, R.string.cast_disconnected_toast, Toast.LENGTH_SHORT).show();
+      Toast.makeText(
+              this,
+              mode == MODE_AIRPLAY
+                  ? R.string.cast_disconnected_toast_airplay
+                  : R.string.cast_disconnected_toast,
+              Toast.LENGTH_SHORT)
+          .show();
     }
     finish();
   }

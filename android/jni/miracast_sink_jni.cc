@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "av_cast/android/jni/cast_io_thread.h"
 #include "av_cast/miracast/miracast_config.h"
 #include "av_cast/miracast/miracast_observer.h"
 #include "av_cast/miracast/miracast_sink.h"
@@ -61,6 +62,7 @@ class MiracastSinkJniHolder final : public MiracastObserver {
     cfg.rtp_port = (rtp_port >= 0 && rtp_port <= 65535)
                        ? static_cast<uint16_t>(rtp_port)
                        : kDefaultMiracastRtpPort;
+    cfg.io_thread = GetSharedCastIoThread();
     cfg.codec_factory = std::make_shared<media::DefaultCodecFactory>();
     cfg.freerun = true;
     auto audio_device = media::AudioDevice::CreateAudioDevice();

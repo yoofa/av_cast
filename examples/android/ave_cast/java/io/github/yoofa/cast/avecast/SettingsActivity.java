@@ -40,6 +40,7 @@ public class SettingsActivity extends AppCompatActivity {
           settings.setAutoListen(enabled);
           if (enabled) {
             MiracastSinkManager.getInstance().ensureListening();
+            AirPlaySinkManager.getInstance().ensureListening();
           }
         });
 
@@ -49,6 +50,7 @@ public class SettingsActivity extends AppCompatActivity {
         (buttonView, enabled) -> {
           settings.setFreerun(enabled);
           MiracastSinkManager.getInstance().setFreerun(enabled);
+          AirPlaySinkManager.getInstance().setFreerun(enabled);
         });
 
     MaterialSwitch switchTextureRender = findViewById(R.id.switchTextureRender);
@@ -81,6 +83,8 @@ public class SettingsActivity extends AppCompatActivity {
                 refreshSummaries();
                 MiracastSinkManager.getInstance()
                     .reconfigure(settings.getDeviceName(), settings.getRtpPort());
+                AirPlaySinkManager.getInstance()
+                    .reconfigure(settings.getDeviceName(), settings.getAirPlayPort());
               }
             })
         .setNegativeButton(android.R.string.cancel, null)

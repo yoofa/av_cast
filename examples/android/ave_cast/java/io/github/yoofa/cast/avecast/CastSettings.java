@@ -9,12 +9,14 @@ public final class CastSettings {
   private static final String PREFS_NAME = "ave_cast_settings";
   private static final String KEY_DEVICE_NAME = "device_name";
   private static final String KEY_RTP_PORT = "rtp_port";
+  private static final String KEY_AIRPLAY_PORT = "airplay_port";
   private static final String KEY_FREERUN = "freerun";
   private static final String KEY_AUTO_LISTEN = "auto_listen";
   private static final String KEY_TEXTURE_RENDER = "texture_render";
 
   public static final String DEFAULT_DEVICE_NAME = "AVE Cast";
   public static final int DEFAULT_RTP_PORT = 19000;
+  public static final int DEFAULT_AIRPLAY_PORT = 7000;
 
   private final SharedPreferences prefs;
 
@@ -51,6 +53,19 @@ public final class CastSettings {
   public void setRtpPort(int rtpPort) {
     int clamped = (rtpPort >= 0 && rtpPort <= 65535) ? rtpPort : DEFAULT_RTP_PORT;
     prefs.edit().putInt(KEY_RTP_PORT, clamped).apply();
+  }
+
+  public int getAirPlayPort() {
+    int port = prefs.getInt(KEY_AIRPLAY_PORT, DEFAULT_AIRPLAY_PORT);
+    if (port < 0 || port > 65535) {
+      return DEFAULT_AIRPLAY_PORT;
+    }
+    return port;
+  }
+
+  public void setAirPlayPort(int port) {
+    int clamped = (port >= 0 && port <= 65535) ? port : DEFAULT_AIRPLAY_PORT;
+    prefs.edit().putInt(KEY_AIRPLAY_PORT, clamped).apply();
   }
 
   public boolean isFreerun() {

@@ -12,6 +12,8 @@ if (is_android) {
     output_name = "ave_cast_android"
     sources = [ "jni/jni_onload.cc" ]
     deps = [
+      "//av_cast/airplay",
+      "//av_cast/android:airplay_android_jni",
       "//av_cast/android:miracast_android_jni",
       "//av_cast/miracast",
       "//base/android:ave_jni",
@@ -19,7 +21,12 @@ if (is_android) {
       "//third_party/jni_zero",
     ]
     libs = [ "android" ]
-    suppressed_configs += [ "//build/config/android:hide_all_but_jni_onload" ]
+    suppressed_configs += [
+      "//build/config/android:hide_all_but_jni_onload",
+
+      # OpenSSL 1.1.1 arm64 assembly objects do not emit GNU BTI property notes.
+      "//build/config/android:lld_branch_target_hardening",
+    ]
     configs += [ "//build/config/android:hide_all_but_jni" ]
   }
 
@@ -30,6 +37,7 @@ if (is_android) {
       "res/drawable/card_surface.xml",
       "res/drawable/control_focus.xml",
       "res/drawable/control_outline.xml",
+      "res/drawable/ic_airplay.xml",
       "res/drawable/ic_back.xml",
       "res/drawable/ic_cast_connected.xml",
       "res/drawable/ic_chevron.xml",
@@ -62,6 +70,7 @@ if (is_android) {
 
   ave_android_library("ave_cast_java") {
     sources = [
+      "java/io/github/yoofa/cast/avecast/AirPlaySinkManager.java",
       "java/io/github/yoofa/cast/avecast/AveCastApplication.java",
       "java/io/github/yoofa/cast/avecast/CastActivity.java",
       "java/io/github/yoofa/cast/avecast/CastSettings.java",
@@ -73,6 +82,7 @@ if (is_android) {
     resources_package = "io.github.yoofa.cast.avecast"
     deps = [
       ":ave_cast_resources",
+      "//av_cast/android:airplay_android_java",
       "//av_cast/android:miracast_android_java",
       "//base/android:ave_base_java",
       "//base/net/wifi_p2p:wifi_p2p_java",
