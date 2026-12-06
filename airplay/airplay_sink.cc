@@ -165,20 +165,25 @@ status_t AirPlaySink::Initialize(const AirPlayConfig& config) {
   server_ = std::make_unique<AirPlayServer>(io_thread_, control_runner_.get(),
                                             std::move(server_cbs));
 
-  // Initialize mDNS manager if requested.
+  // Initialize or attach shared mDNS manager if requested.
   if (config_.enable_mdns) {
-    base::net::mdns::MdnsManagerConfig mdns_cfg;
-    mdns_cfg.io_thread = io_thread_;
-    mdns_cfg.task_runner_factory = task_runner_factory_;
-    mdns_manager_ = base::net::mdns::MdnsManager::Create(mdns_cfg);
-    if (mdns_manager_) {
-      const auto err = mdns_manager_->Initialize();
-      if (err != base::net::mdns::MdnsError::kOk) {
-        AVE_LOG(LS_WARNING)
-            << "AirPlaySink: MdnsManager::Initialize failed ("
-            << static_cast<int>(err) << "); continuing without mDNS";
-        mdns_manager_.reset();
+    if (config_.mdns_manager != nullptr) {
+      mdns_manager_ = config_.mdns_manager;
+    } else {
+      base::net::mdns::MdnsManagerConfig mdns_cfg;
+      mdns_cfg.io_thread = io_thread_;
+      mdns_cfg.task_runner_factory = task_runner_factory_;
+      owned_mdns_manager_ = base::net::mdns::MdnsManager::Create(mdns_cfg);
+      if (owned_mdns_manager_) {
+        const auto err = owned_mdns_manager_->Initialize();
+        if (err != base::net::mdns::MdnsError::kOk) {
+          AVE_LOG(LS_WARNING)
+              << "AirPlaySink: MdnsManager::Initialize failed ("
+              << static_cast<int>(err) << "); continuing without mDNS";
+          owned_mdns_manager_.reset();
+        }
       }
+      mdns_manager_ = owned_mdns_manager_.get();
     }
   }
 
@@ -264,10 +269,11 @@ void AirPlaySink::Shutdown() {
   }
   Stop();
 
-  if (mdns_manager_) {
-    mdns_manager_->Deinitialize();
-    mdns_manager_.reset();
+  if (owned_mdns_manager_) {
+    owned_mdns_manager_->Deinitialize();
+    owned_mdns_manager_.reset();
   }
+  mdns_manager_ = nullptr;
 
   server_.reset();
   pipeline_.reset();

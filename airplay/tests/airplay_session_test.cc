@@ -642,6 +642,98 @@ TEST(AirPlaySessionTest, FullEndToEndScreenMirrorAndRaopAudio) {
   shared_io->Stop();
 }
 
+TEST(AirPlaySessionTest, SharesExternalMdnsManagerWithoutTakingOwnership) {
+  class FakeMdnsOperation final : public base::net::mdns::MdnsOperation {
+   public:
+    explicit FakeMdnsOperation(std::atomic<int>* active_count)
+        : active_count_(active_count) {
+      active_count_->fetch_add(1);
+    }
+    ~FakeMdnsOperation() override { Stop(); }
+    void Stop() override {
+      if (active_.exchange(false)) {
+        active_count_->fetch_sub(1);
+      }
+    }
+    bool is_active() const override { return active_.load(); }
+
+   private:
+    std::atomic<int>* active_count_;
+    std::atomic<bool> active_{true};
+  };
+
+  class FakeMdnsManager final : public base::net::mdns::MdnsManager {
+   public:
+    base::net::mdns::MdnsError Initialize() override {
+      ++init_calls;
+      return base::net::mdns::MdnsError::kOk;
+    }
+    void Deinitialize() override { ++deinit_calls; }
+    base::net::mdns::MdnsError RegisterService(
+        base::net::mdns::MdnsServiceInfo service_info,
+        base::net::mdns::MdnsRegistrationCallbacks callbacks,
+        std::unique_ptr<base::net::mdns::MdnsRegistration>* registration)
+        override {
+      registered_types.push_back(service_info.service_type);
+      *registration = std::make_unique<FakeMdnsOperation>(&active_regs);
+      if (callbacks.on_registered) {
+        callbacks.on_registered(service_info);
+      }
+      return base::net::mdns::MdnsError::kOk;
+    }
+    base::net::mdns::MdnsError StartDiscovery(
+        std::string /*service_type*/,
+        base::net::mdns::MdnsNetworkScope /*network_scope*/,
+        base::net::mdns::MdnsDiscoveryCallbacks /*callbacks*/,
+        std::unique_ptr<base::net::mdns::MdnsDiscovery>* /*discovery*/)
+        override {
+      return base::net::mdns::MdnsError::kUnsupported;
+    }
+    base::net::mdns::MdnsError ResolveService(
+        base::net::mdns::MdnsServiceInfo /*service_info*/,
+        base::net::mdns::MdnsResolveCallbacks /*callbacks*/,
+        std::unique_ptr<base::net::mdns::MdnsResolution>* /*resolution*/)
+        override {
+      return base::net::mdns::MdnsError::kUnsupported;
+    }
+
+    int init_calls = 0;
+    int deinit_calls = 0;
+    std::atomic<int> active_regs{0};
+    std::vector<std::string> registered_types;
+  };
+
+  auto shared_io = std::make_unique<base::net::SocketThread>();
+  shared_io->Start();
+  FakeMdnsManager shared_mdns;
+
+  AirPlayConfig cfg;
+  cfg.device_name = "AVE-Shared-mDNS";
+  cfg.server_port = 0;
+  cfg.enable_mdns = true;
+  cfg.io_thread = shared_io.get();
+  cfg.mdns_manager = &shared_mdns;
+
+  AirPlaySink sink;
+  ASSERT_EQ(sink.Initialize(cfg), OK);
+  EXPECT_EQ(shared_mdns.init_calls, 0);
+
+  ASSERT_EQ(sink.Start(), OK);
+  EXPECT_EQ(shared_mdns.active_regs.load(), 2);
+  ASSERT_EQ(shared_mdns.registered_types.size(), 2U);
+  EXPECT_EQ(shared_mdns.registered_types[0], "_airplay._tcp.");
+  EXPECT_EQ(shared_mdns.registered_types[1], "_raop._tcp.");
+
+  sink.Stop();
+  EXPECT_EQ(shared_mdns.active_regs.load(), 0);
+  EXPECT_EQ(shared_mdns.deinit_calls, 0);
+
+  sink.Shutdown();
+  EXPECT_EQ(shared_mdns.deinit_calls, 0);
+
+  shared_io->Stop();
+}
+
 }  // namespace
 }  // namespace airplay
 }  // namespace cast

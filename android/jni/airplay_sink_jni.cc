@@ -62,6 +62,7 @@ class AirPlaySinkJniHolder final : public AirPlayObserver {
     config_.support_hevc = support_hevc;
     config_.enable_mdns = true;
     config_.io_thread = GetSharedCastIoThread();
+    config_.mdns_manager = GetSharedCastMdnsManager();
     config_.codec_factory = std::make_shared<media::DefaultCodecFactory>();
     config_.freerun = true;
 

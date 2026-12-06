@@ -18,6 +18,9 @@ namespace base {
 class TaskRunnerFactory;
 namespace net {
 class SocketThread;
+namespace mdns {
+class MdnsManager;
+}  // namespace mdns
 }  // namespace net
 }  // namespace base
 
@@ -135,6 +138,13 @@ struct AirPlayConfig {
   // Advertise _airplay._tcp and _raop._tcp via base::net::mdns::MdnsManager.
   // Can be disabled in unit tests or headless loopback setups.
   bool enable_mdns = true;
+
+  // Optional externally-owned, already-initialized MdnsManager shared across
+  // services in the process. When non-null (and enable_mdns == true),
+  // AirPlaySink registers _airplay._tcp and _raop._tcp on it without taking
+  // ownership or calling Initialize()/Deinitialize(). When null and
+  // enable_mdns == true, AirPlaySink creates and owns an internal MdnsManager.
+  base::net::mdns::MdnsManager* mdns_manager = nullptr;
 
   // Optional shared network Reactor thread used strictly for non-blocking
   // socket I/O (mDNS, RTSP/HTTP server, TCP mirror video, UDP audio/control/

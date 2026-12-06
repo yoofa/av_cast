@@ -19,7 +19,11 @@ if (is_android) {
       "jni/cast_io_thread.cc",
       "jni/cast_io_thread.h",
     ]
-    deps = [ "//base/net" ]
+    deps = [
+      "//base:logging",
+      "//base/net",
+      "//base/net:mdns",
+    ]
   }
 
   generate_jni("generated_miracast_jni") {

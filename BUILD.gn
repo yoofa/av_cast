@@ -63,6 +63,7 @@ if (is_linux && !is_android) {
       "//base:logging",
       "//base:utils",
       "//base/net",
+      "//base/net:mdns",
       "//media/audio:audio_device",
       "//media/codec:default_codec_factory",
       "//media/video:video_render",

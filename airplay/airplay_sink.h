@@ -96,7 +96,9 @@ class AirPlaySink {
   base::TaskRunnerFactory* task_runner_factory_ = nullptr;
   std::unique_ptr<base::TaskRunner> control_runner_;
 
-  std::unique_ptr<base::net::mdns::MdnsManager> mdns_manager_;
+  // Shared mDNS manager (owned only when config_.mdns_manager == nullptr).
+  std::unique_ptr<base::net::mdns::MdnsManager> owned_mdns_manager_;
+  base::net::mdns::MdnsManager* mdns_manager_ = nullptr;
   std::unique_ptr<base::net::mdns::MdnsRegistration> airplay_reg_;
   std::unique_ptr<base::net::mdns::MdnsRegistration> raop_reg_;
 

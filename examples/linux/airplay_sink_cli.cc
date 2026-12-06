@@ -26,6 +26,7 @@
 #include "av_cast/airplay/airplay_sink.h"
 #include "av_cast/examples/linux/gtk_video_window.h"
 #include "base/logging.h"
+#include "base/net/mdns/mdns_manager.h"
 #include "base/net/socket_thread.h"
 #include "media/audio/audio_device.h"
 #include "media/codec/default_codec_factory.h"
@@ -250,6 +251,21 @@ int main(int argc, char* argv[]) {
   network_thread->Start();
   config.io_thread = network_thread.get();
 
+  // Optional shared MdnsManager created externally and injected into
+  // AirPlaySink (so other services in the same process can share it).
+  std::unique_ptr<ave::base::net::mdns::MdnsManager> shared_mdns;
+  if (config.enable_mdns) {
+    ave::base::net::mdns::MdnsManagerConfig mdns_cfg;
+    mdns_cfg.io_thread = network_thread.get();
+    shared_mdns = ave::base::net::mdns::MdnsManager::Create(mdns_cfg);
+    if (shared_mdns &&
+        shared_mdns->Initialize() == ave::base::net::mdns::MdnsError::kOk) {
+      config.mdns_manager = shared_mdns.get();
+    } else {
+      shared_mdns.reset();
+    }
+  }
+
   config.codec_factory = std::make_shared<ave::media::DefaultCodecFactory>();
 
   std::unique_ptr<GtkVideoWindow> gtk_window;
@@ -293,6 +309,10 @@ int main(int argc, char* argv[]) {
   if (status != OK) {
     std::cerr << "AirPlaySink::Initialize failed: " << StatusToString(status)
               << "\n";
+    if (shared_mdns) {
+      shared_mdns->Deinitialize();
+      shared_mdns.reset();
+    }
     network_thread->Stop();
     return 1;
   }
@@ -308,6 +328,10 @@ int main(int argc, char* argv[]) {
     std::cerr << "AirPlaySink::Start failed: " << StatusToString(status)
               << "\n";
     sink.Shutdown();
+    if (shared_mdns) {
+      shared_mdns->Deinitialize();
+      shared_mdns.reset();
+    }
     network_thread->Stop();
     return 1;
   }
@@ -333,6 +357,10 @@ int main(int argc, char* argv[]) {
             << " audio_decoded=" << stats.audio_frames_decoded << "\n";
 
   sink.Shutdown();
+  if (shared_mdns) {
+    shared_mdns->Deinitialize();
+    shared_mdns.reset();
+  }
   network_thread->Stop();
   return 0;
 }
